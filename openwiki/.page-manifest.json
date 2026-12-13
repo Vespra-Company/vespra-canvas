@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "/openwiki/architecture/agent-and-workspace.md": {
+      "pageVersion": "sha256:d05585c59a801037f893693ce128efc70442a40f1df621769044102c0a35937e",
+      "completedBy": "cursor",
+      "completedRunId": "b3ddb8ff-6b71-40c4-b255-737aa856702c",
+      "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+      "sourceFingerprint": "sha256:9a6806dc091d77c24ec76a9863eef3f470b0ff0a4dab71b2cd52586b342fa218"
+    },
+    "/openwiki/architecture/ipc-bridge.md": {
+      "pageVersion": "sha256:7477d9ad87ee081343c13ffc94c12056ff99b4e2846ab3eb5d56043f938d0d4c",
+      "completedBy": "cursor",
+      "completedRunId": "b3ddb8ff-6b71-40c4-b255-737aa856702c",
+      "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+      "sourceFingerprint": "sha256:9a6806dc091d77c24ec76a9863eef3f470b0ff0a4dab71b2cd52586b342fa218"
+    },
+    "/openwiki/architecture/overview.md": {
+      "pageVersion": "sha256:1c4a8a76007e982a6bbcc83aa1c4b1856fa3981f8564ded228f924cf4f595dfb",
+      "completedBy": "cursor",
+      "completedRunId": "b3ddb8ff-6b71-40c4-b255-737aa856702c",
+      "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+      "sourceFingerprint": "sha256:9a6806dc091d77c24ec76a9863eef3f470b0ff0a4dab71b2cd52586b342fa218"
+    },
+    "/openwiki/architecture/tabs-and-views.md": {
+      "pageVersion": "sha256:fcd8185bb1bde383175c9a8ad5e3ee81195a01b0b18f7240c6c13b193a05ccb6",
+      "completedBy": "cursor",
+      "completedRunId": "b3ddb8ff-6b71-40c4-b255-737aa856702c",
+      "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+      "sourceFingerprint": "sha256:9a6806dc091d77c24ec76a9863eef3f470b0ff0a4dab71b2cd52586b342fa218"
+    },
+    "/openwiki/quickstart.md": {
+      "pageVersion": "sha256:498ee66a7da80bbc6ebc06b74baed0a324b83ce383538018eb1bf8e272e7efba",
+      "completedBy": "cursor",
+      "completedRunId": "b3ddb8ff-6b71-40c4-b255-737aa856702c",
+      "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+      "sourceFingerprint": "sha256:9a6806dc091d77c24ec76a9863eef3f470b0ff0a4dab71b2cd52586b342fa218"
+    }
+  }
+}

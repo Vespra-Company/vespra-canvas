@@ -63,3 +63,7 @@ apps/studio/src/theme/studio.variants.d.ts
 
 # JUnit reports from test:report
 .test-results/
+
+# CodeGraph local SQLite index (~hundreds of MB). Never commit; agents
+# restore via local `codegraph` index or a CI artifact later.
+.codegraph/

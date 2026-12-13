@@ -71,3 +71,23 @@ Run from the repo root. Bun is the package manager and script runner, Turborepo 
 - **Translation guides:** every run sends `translate/shared.md`, which applies to every language, then that language's own guide (`ja.md`, `zh-CN.md`) and the area's translator notes. A lesson from one language that others need too goes in `shared.md`. Changing a guide retranslates nothing until a run names the keys with `--redo`.
 - **Language:** a Mac set to a language in `SYSTEM_LOCALES` (`packages/i18n/src/locale.ts`) opens Onlook in it; any other opens in English. `STUDIO_LOCALE=ja` or `zh-CN` (or `pseudo`) forces one in any build.
 - **Renderer dev tools** live under `renderer/src/dev/`. Each is behind its own `STUDIO_*` environment variable and opens only through a hash main adds to the URL.
+
+<!-- OPENWIKI:START -->
+
+## Knowledge retrieval (OpenWiki + CodeGraph)
+
+When a task needs unfamiliar architecture, modules, call paths, or dependency behavior, retrieve in this order — do not skip straight to grepping the monorepo:
+
+1. **OpenWiki (narrative)** — `openwiki_search` / `openwiki_read` for orientation. If search returns `workspace_required`, ask which listed workspace to use and retry with its ID. Use `openwiki_list_workspaces` or `openwiki_list_wikis` only when workspace membership itself must be discovered. If OpenWiki MCP tools are unavailable, read `openwiki/quickstart.md` and follow its links.
+2. **CodeGraph (structure)** — `codegraph_explore` (or `codegraph explore "…"`) for symbols and call paths. If `.codegraph/` is missing, skip graph tools and continue with source; see `openwiki/ops/mcp-and-index.md` to index locally. Use **one** structural graph only — do not add a second graph MCP.
+3. **Source** — Read/grep the specific files the wiki or graph pointed at.
+
+Do not preload the whole wiki. Stop once the question is grounded. Prefer the narrowest quiet validation that proves the changed behavior; preserve complete failure output.
+
+**Source and tests win** if the wiki or CodeGraph index looks stale. A brief's unknowns and review items are verification gaps, not automatic requirements.
+
+MCP versions, telemetry (`DO_NOT_TRACK`), and local stdio bootstrap: `openwiki/ops/mcp-and-index.md`. Cloudflare Streamable HTTP MCP is the later multi-repo deploy target; Bifrost / AI Gateway are not required for this stack.
+
+Refresh OpenWiki via `.github/workflows/openwiki-update.yml` (manual/`workflow_dispatch` until API secrets exist). Check configuration and completed runs before relying on automatic updates. Prefer regenerating OpenWiki pages from source rather than hand-editing generated content; agent-facing map pages under `openwiki/` (including `ops/` and `vespra/`) may be edited when claims are verified against source.
+
+<!-- OPENWIKI:END -->

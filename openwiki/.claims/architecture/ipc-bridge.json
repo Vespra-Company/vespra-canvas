@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:7477d9ad87ee081343c13ffc94c12056ff99b4e2846ab3eb5d56043f938d0d4c",
+  "claims": [
+    {
+      "id": "claim_1c22942f618342a5bda3550c9a57a197",
+      "statement": "channels.ts declares invoke, send, and emit IPC channels shared across main, preload, and renderer.",
+      "evidence": [
+        {
+          "resource": "repo://packages/events/src/channels.ts",
+          "version": "repo-file-v1:sha256:776ead0e940e97654865e17ce74dcc9c9cc715aedb7967b90309a5f1256d0de0"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-13T17:54:19.324Z"
+  }
+}
