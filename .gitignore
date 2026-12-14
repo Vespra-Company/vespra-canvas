@@ -23,6 +23,7 @@ docs/
 node_modules/
 dist/
 out/
+apps/studio/dist-web/
 # Anchored: the cut lands at the repo root only, and a bare `release/` also
 # swallows any directory of that name at any depth (it once ate a nested directory named `release`).
 /release/

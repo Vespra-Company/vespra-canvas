@@ -14,6 +14,7 @@
     "dev": "electron-vite dev",
     "//dev:lab": "The app's chrome on localhost:5273 (or the next free port; `LAB_PORT` overrides), in a browser — no Electron, `window.studio` faked (src/renderer/lab/). A design lab: anything that would touch a repo, a shell or a real agent is inert. NOT 3000, which belongs to the user's own dev server and the proof fixture.",
     "dev:lab": "vite --config vite.lab.config.ts",
+    "build:web": "vite build --config vite.lab.config.ts",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.guest.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.theme.json",
