@@ -78,17 +78,37 @@ export function App({
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const [rightTab, setRightTab] = useState<RightDockTab>('design');
 
-  const selectedElement = useCanvasStore((state) => state.elementSelections[0]);
-  const selectedId = selectedElement?.evidence.id;
-  const selectedTag = selectedElement ? `<${selectedElement.evidence.tag.toLowerCase()} />` : undefined;
-  const selectedClasses = selectedElement?.evidence.classes;
+  const selectedId = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return first.evidence.id;
+  });
+  const selectedTag = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return `<${first.evidence.tag.toLowerCase()} />`;
+  });
+  const selectedClasses = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return first.evidence.classes;
+  });
   const serverEntries = useCanvasStore((state) => state.serverEntries);
   const copiedEnvCount = useWorkspaceStore((state) => state.workspace?.copiedEnvFiles.length ?? 0);
-  const selectedMapping = useCanvasStore((state) => {
+  const selectedPath = useCanvasStore((state) => {
     const first = state.elementSelections[0];
-    if (!first) return undefined;
-    const mapped = state.elementMappings[first.evidence.id];
-    return mapped ? { elementId: first.evidence.id, path: mapped.path, line: mapped.line } : undefined;
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return state.elementMappings[first.evidence.id]?.path;
+  });
+  const selectedLine = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return state.elementMappings[first.evidence.id]?.line;
+  });
+  const selectedColumn = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    if (!first || first.stale || first.evidence.stale) return undefined;
+    return state.elementMappings[first.evidence.id]?.column;
   });
 
   const chromeHidden = useCanvasStore(isChromeHidden);
@@ -323,7 +343,9 @@ export function App({
                   <DesignInspectorSurface
                     selectionId={selectedId}
                     selectedLabel={selectedTag}
-                    selectedMapping={selectedMapping}
+                    selectedPath={selectedPath}
+                    selectedLine={selectedLine}
+                    selectedColumn={selectedColumn}
                     selectedClasses={selectedClasses}
                   />
                 </div>

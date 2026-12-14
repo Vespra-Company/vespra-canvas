@@ -45,8 +45,10 @@ describe('Vespra Canvas V1 Studio panels, scanners & security guards', () => {
 
     const mapped = renderToStaticMarkup(
       <DesignInspector
+        selectionId="el-1"
         selectedLabel="<Hero />"
-        selectedMapping={{ elementId: 'el-1', path: 'src/Hero.tsx', line: 3 }}
+        selectedPath="src/Hero.tsx"
+        selectedLine={3}
       />,
     );
     expect(mapped).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="insp-apply-source"/);
@@ -97,9 +99,13 @@ describe('Vespra Canvas V1 Studio panels, scanners & security guards', () => {
 
     const dynamic = rewriteJsxElementClassNameAtLine('<div className={cn("a")}>Hi</div>', 1, ['p-4']);
     expect(dynamic).toBeNull();
+
+    const commentTrap = 'const tpl = `<div className="trap">`;\nexport const Real = () => <div className="real">ok</div>;';
+    expect(rewriteJsxElementClassNameAtLine(commentTrap, 1, ['p-4'])).toBeNull();
+    expect(rewriteJsxElementClassNameAtLine(commentTrap, 2, ['p-4'])).toContain('<div className="p-4">ok</div>');
   });
 
-  it('serializes base desktop classes together with breakpoint and hover state overrides', () => {
+  it('serializes base desktop classes together with breakpoint and hover state overrides including zero resets', () => {
     const base = {
       layout: 'stack' as const,
       direction: 'row' as const,
@@ -120,13 +126,14 @@ describe('Vespra Canvas V1 Studio panels, scanners & security guards', () => {
       fontWeight: '500' as const,
     };
     const tokens = buildCompleteTailwindTokens(['card'], base, {
-      'phone:default': { direction: 'col', gap: 8 },
+      'phone:default': { direction: 'col', gap: 8, padding: { top: 0, right: 0, bottom: 0, left: 0 } },
       'desktop:hover': { fillHex: '#27272A' },
     });
     expect(tokens).toContain('flex-row');
     expect(tokens).toContain('gap-[16px]');
     expect(tokens).toContain('max-sm:flex-col');
     expect(tokens).toContain('max-sm:gap-[8px]');
+    expect(tokens).toContain('max-sm:p-[0px]');
     expect(tokens).toContain('hover:bg-[#27272a]');
   });
 

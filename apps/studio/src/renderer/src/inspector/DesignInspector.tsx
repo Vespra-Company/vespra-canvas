@@ -45,12 +45,6 @@ interface StyleSlice {
   fontWeight: '400' | '500' | '600';
 }
 
-interface SelectedSourceTarget {
-  elementId: string;
-  path: string;
-  line: number;
-}
-
 const DEFAULT_SELECTOR_CLASSES = ['hero-stack', 'surface-card'] as const;
 
 const DEFAULT_SLICE: StyleSlice = {
@@ -110,9 +104,18 @@ function boxClasses(prefix: string, kind: 'm' | 'p', box: BoxSides): string[] {
   const right = Math.round(box.right);
   const bottom = Math.round(box.bottom);
   const left = Math.round(box.left);
-  if (top === 0 && right === 0 && bottom === 0 && left === 0) return [];
+  const isOverride = prefix !== '';
+  if (!isOverride && top === 0 && right === 0 && bottom === 0 && left === 0) return [];
   if (top === right && right === bottom && bottom === left) {
     return [`${prefix}${kind}-[${top}px]`];
+  }
+  if (isOverride) {
+    return [
+      `${prefix}${kind}t-[${top}px]`,
+      `${prefix}${kind}r-[${right}px]`,
+      `${prefix}${kind}b-[${bottom}px]`,
+      `${prefix}${kind}l-[${left}px]`,
+    ];
   }
   const out: string[] = [];
   if (top !== 0) out.push(`${prefix}${kind}t-[${top}px]`);
@@ -227,17 +230,27 @@ function springCurvePath(stiffness: number, damping: number): string {
 export interface DesignInspectorProps {
   selectionId?: string | undefined;
   selectedLabel?: string | undefined;
-  selectedMapping?: SelectedSourceTarget | undefined;
+  selectedPath?: string | undefined;
+  selectedLine?: number | undefined;
+  selectedColumn?: number | undefined;
   selectedClasses?: readonly string[] | undefined;
 }
 
 export function DesignInspector({
   selectionId,
   selectedLabel,
-  selectedMapping,
+  selectedPath,
+  selectedLine,
+  selectedColumn,
   selectedClasses,
 }: DesignInspectorProps): React.JSX.Element {
-  const effectiveSelectionKey = selectionId ?? selectedMapping?.elementId ?? '__default__';
+  const hasValidMapping =
+    typeof selectedPath === 'string' &&
+    selectedPath.length > 0 &&
+    typeof selectedLine === 'number' &&
+    Number.isInteger(selectedLine) &&
+    selectedLine >= 1;
+  const effectiveSelectionKey = selectionId ?? '__default__';
   const [trackedSelectionKey, setTrackedSelectionKey] = useState(effectiveSelectionKey);
   const [selectorClasses, setSelectorClasses] = useState<readonly string[]>(() =>
     selectedClasses !== undefined ? sanitizeClassTokens(selectedClasses) : [...DEFAULT_SELECTOR_CLASSES],
@@ -321,23 +334,27 @@ export function DesignInspector({
   };
 
   const applyToSourceFile = (): void => {
-    if (selectedMapping === undefined) return;
-    const { path: targetPath, line: targetLine } = selectedMapping;
+    if (!hasValidMapping || selectedPath === undefined || selectedLine === undefined) return;
     studio()
-      .codeRead({ path: targetPath })
+      .codeRead({ path: selectedPath })
       .then((read) => {
         if (!read.ok) {
           setWriteOutcome('failed');
           setTimeout(() => setWriteOutcome('idle'), 1600);
           return;
         }
-        const updated = rewriteJsxElementClassNameAtLine(read.text, targetLine, compiledTokens);
+        const updated = rewriteJsxElementClassNameAtLine(
+          read.text,
+          selectedLine,
+          compiledTokens,
+          selectedColumn,
+        );
         if (updated === null) {
           setWriteOutcome('failed');
           setTimeout(() => setWriteOutcome('idle'), 1600);
           return;
         }
-        return studio().codeWrite({ path: targetPath, text: updated, expected: read.snapshot });
+        return studio().codeWrite({ path: selectedPath, text: updated, expected: read.snapshot });
       })
       .then((written) => {
         if (written === undefined) return;
@@ -348,9 +365,9 @@ export function DesignInspector({
   };
 
   const sourceDisplay =
-    selectedMapping !== undefined
+    hasValidMapping && selectedPath !== undefined && selectedLine !== undefined
       ? t('studioPanels.insp.selectorSuffix', {
-          target: `${selectedMapping.path}:${String(selectedMapping.line)}`,
+          target: `${selectedPath}:${String(selectedLine)}`,
         })
       : t('studioPanels.insp.unmappedSource');
 
@@ -810,8 +827,8 @@ export function DesignInspector({
             <button
               type="button"
               className="vc-insp-primary-btn"
-              disabled={selectedMapping === undefined}
-              style={selectedMapping === undefined ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+              disabled={!hasValidMapping}
+              style={!hasValidMapping ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
               onClick={applyToSourceFile}
               data-testid="insp-apply-source"
             >
