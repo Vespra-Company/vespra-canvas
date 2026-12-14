@@ -9,6 +9,8 @@ import {
   extractEnvReferencesFromSource,
   parseDrizzleOrPrismaTables,
 } from '../stack/scanner.js';
+import { framesRendering } from '../preview/store.js';
+import { parseSelectedClasses } from './classParser.js';
 import { buildCompleteTailwindTokens, DesignInspector } from './DesignInspector.js';
 import {
   isValidClassToken,
@@ -135,6 +137,26 @@ describe('Vespra Canvas V1 Studio panels, scanners & security guards', () => {
     expect(tokens).toContain('max-sm:gap-[8px]');
     expect(tokens).toContain('max-sm:p-[0px]');
     expect(tokens).toContain('hover:bg-[#27272a]');
+  });
+
+  it('writes back parsed classes unchanged and replaces, never duplicates, a property an edit sets', () => {
+    const parsed = parseSelectedClasses(['hero-stack', 'surface-card', 'flex', 'flex-col', 'gap-4', 'p-8', 'rounded-2xl']);
+    const untouched = buildCompleteTailwindTokens(parsed.selector, parsed.base, parsed.overrides);
+    expect(untouched).toEqual(['hero-stack', 'surface-card', 'flex', 'flex-col', 'gap-[16px]', 'p-[32px]', 'rounded-[16px]']);
+
+    const edited = buildCompleteTailwindTokens(
+      ['card', 'flex-col', 'p-8', 'max-sm:gap-4'],
+      { direction: 'row', padding: { top: 24, right: 24, bottom: 24, left: 24 } },
+      { 'phone:default': { gap: 8 } },
+    );
+    expect(edited).toEqual(['card', 'flex-row', 'p-[24px]', 'max-sm:gap-[8px]']);
+  });
+
+  it('counts the Frames whose guest reports rendering the mapped file', () => {
+    const frames = { f1: ['src/Hero.tsx'], f2: ['src/Hero.tsx', 'src/Button.tsx'], f3: ['src/Button.tsx'] };
+    expect(framesRendering(frames, 'src/Hero.tsx')).toBe(2);
+    expect(framesRendering(frames, 'src/Card.tsx')).toBe(0);
+    expect(framesRendering(frames, undefined)).toBe(0);
   });
 
   it('parses CSS color variables and source env references cleanly', () => {

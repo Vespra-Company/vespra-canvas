@@ -115,5 +115,9 @@
   "studioPanels.insp.copy": "コピー",
   "studioPanels.insp.saved": "保存済み",
   "studioPanels.insp.writeFailed": "反映不可",
-  "studioPanels.insp.applyJsx": "JSX に反映"
+  "studioPanels.insp.applyJsx": "JSX に反映",
+  "studioPanels.insp.moreClasses": "ほか {count} 件",
+  "studioPanels.insp.showFewerClasses": "折りたたむ",
+  "studioPanels.insp.appliesToOne": "1 個のフレームに反映",
+  "studioPanels.insp.appliesToMany": "{count} 個のフレームに反映"
 }

@@ -115,5 +115,9 @@
   "studioPanels.insp.copy": "Copy",
   "studioPanels.insp.saved": "Saved",
   "studioPanels.insp.writeFailed": "Refused",
-  "studioPanels.insp.applyJsx": "Apply JSX"
+  "studioPanels.insp.applyJsx": "Apply JSX",
+  "studioPanels.insp.moreClasses": "+{count} more",
+  "studioPanels.insp.showFewerClasses": "Show less",
+  "studioPanels.insp.appliesToOne": "Applies to 1 Frame",
+  "studioPanels.insp.appliesToMany": "Applies to {count} Frames"
 }

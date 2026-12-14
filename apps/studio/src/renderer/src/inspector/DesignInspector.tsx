@@ -1,86 +1,33 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileCode2, Monitor, RotateCcw, Smartphone, Tablet } from 'lucide-react';
 import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
+import { framesRendering, usePreviewStore, type PreviewBreakpoint } from '../preview/store.js';
 import {
   isValidClassToken,
   rewriteJsxElementClassNameAtLine,
   sanitizeClassTokens,
 } from './jsxClassWriter.js';
+import { conflictKey, parseSelectedClasses, type ParsedClasses } from './classParser.js';
+import {
+  ALIGN_AXIS,
+  BREAKPOINT_PREFIX,
+  DEFAULT_SLICE,
+  ORDERED_BREAKPOINTS,
+  ORDERED_STATES,
+  STATE_PREFIX,
+  type BoxSides,
+  type DistributeMode,
+  type FontWeight,
+  type SizeMode,
+  type SlotKey,
+  type SlotOverrides,
+  type StyleSlice,
+} from './styleSlice.js';
 import './inspector.css';
 
-type BreakpointId = 'desktop' | 'tablet' | 'phone';
-type ElementStateId = 'default' | 'hover' | 'focus' | 'active';
-type LayoutKind = 'stack' | 'grid';
-type Direction = 'row' | 'col';
-type SizeMode = 'fill' | 'fit' | 'fixed' | 'rel';
-type DistributeMode = 'start' | 'center' | 'end' | 'between';
-type SlotKey = `${BreakpointId}:${ElementStateId}`;
-
-interface BoxSides {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}
-
-interface StyleSlice {
-  layout: LayoutKind;
-  direction: Direction;
-  distribute: DistributeMode;
-  alignIndex: number;
-  gap: number;
-  margin: BoxSides;
-  padding: BoxSides;
-  gridCols: number;
-  widthMode: SizeMode;
-  widthPx: number;
-  heightMode: SizeMode;
-  heightPx: number;
-  radius: number;
-  fillHex: string;
-  opacity: number;
-  fontSize: number;
-  fontWeight: '400' | '500' | '600';
-}
-
 const DEFAULT_SELECTOR_CLASSES = ['hero-stack', 'surface-card'] as const;
-
-const DEFAULT_SLICE: StyleSlice = {
-  layout: 'stack',
-  direction: 'row',
-  distribute: 'between',
-  alignIndex: 4,
-  gap: 16,
-  margin: { top: 0, right: 0, bottom: 24, left: 0 },
-  padding: { top: 24, right: 24, bottom: 24, left: 24 },
-  gridCols: 3,
-  widthMode: 'fill',
-  widthPx: 640,
-  heightMode: 'fit',
-  heightPx: 320,
-  radius: 8,
-  fillHex: '#18181B',
-  opacity: 100,
-  fontSize: 14,
-  fontWeight: '500',
-};
-
-const ALIGN_CLASSES = [
-  'items-start justify-start',
-  'items-start justify-center',
-  'items-start justify-end',
-  'items-center justify-start',
-  'items-center justify-center',
-  'items-center justify-end',
-  'items-end justify-start',
-  'items-end justify-center',
-  'items-end justify-end',
-] as const;
-
-const ORDERED_BREAKPOINTS: readonly BreakpointId[] = ['desktop', 'tablet', 'phone'];
-const ORDERED_STATES: readonly ElementStateId[] = ['default', 'hover', 'focus', 'active'];
 
 function sizeClass(axis: 'w' | 'h', mode: SizeMode, px: number): string {
   switch (mode) {
@@ -125,77 +72,62 @@ function boxClasses(prefix: string, kind: 'm' | 'p', box: BoxSides): string[] {
   return out;
 }
 
-function prefixFor(bp: BreakpointId, st: ElementStateId): string {
-  const bpPart = bp === 'tablet' ? 'max-lg:' : bp === 'phone' ? 'max-sm:' : '';
-  const stPart =
-    st === 'hover'
-      ? 'hover:'
-      : st === 'focus'
-        ? 'focus-visible:'
-        : st === 'active'
-          ? 'active:'
-          : '';
-  return `${bpPart}${stPart}`;
-}
-
 function safeHex(hex: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() : '#18181b';
 }
 
-function tokensForPartialSlice(
-  partial: Partial<StyleSlice>,
-  resolved: StyleSlice,
-  prefix: string,
-  includeAll: boolean,
-): string[] {
+function alignAxis(index: number): (typeof ALIGN_AXIS)[number] {
+  return ALIGN_AXIS[Math.max(0, Math.min(2, index))] ?? 'start';
+}
+
+function tokensForPartialSlice(partial: Partial<StyleSlice>, resolved: StyleSlice, prefix: string): string[] {
   const out: string[] = [];
-  if (includeAll || partial.layout !== undefined || partial.direction !== undefined || partial.alignIndex !== undefined || partial.distribute !== undefined || partial.gridCols !== undefined) {
-    if (resolved.layout === 'stack') {
-      out.push(`${prefix}flex`, `${prefix}flex-${resolved.direction}`);
-      const alignPair = ALIGN_CLASSES[resolved.alignIndex] ?? 'items-center justify-between';
-      if (resolved.distribute === 'between') {
-        out.push(`${prefix}${alignPair.split(' ')[0]!}`, `${prefix}justify-between`);
-      } else {
-        for (const tok of alignPair.split(' ')) out.push(`${prefix}${tok}`);
-      }
-    } else {
-      out.push(`${prefix}grid`, `${prefix}grid-cols-${Math.max(1, Math.min(12, Math.round(resolved.gridCols)))}`);
+  if (resolved.layout === 'stack') {
+    if (partial.layout !== undefined) out.push(`${prefix}flex`);
+    if (partial.direction !== undefined) out.push(`${prefix}flex-${resolved.direction}`);
+    if (partial.alignIndex !== undefined) out.push(`${prefix}items-${alignAxis(Math.floor(resolved.alignIndex / 3))}`);
+    if (partial.alignIndex !== undefined || partial.distribute !== undefined) {
+      const justify =
+        resolved.distribute === 'between'
+          ? 'between'
+          : partial.alignIndex !== undefined
+            ? alignAxis(resolved.alignIndex % 3)
+            : resolved.distribute;
+      out.push(`${prefix}justify-${justify}`);
     }
+  } else {
+    if (partial.layout !== undefined) out.push(`${prefix}grid`);
+    if (partial.gridCols !== undefined) out.push(`${prefix}grid-cols-${Math.max(1, Math.min(12, Math.round(resolved.gridCols)))}`);
   }
-  if (includeAll || partial.gap !== undefined) out.push(`${prefix}gap-[${Math.max(0, Math.round(resolved.gap))}px]`);
-  if (includeAll || partial.padding !== undefined) out.push(...boxClasses(prefix, 'p', resolved.padding));
-  if (includeAll || partial.margin !== undefined) out.push(...boxClasses(prefix, 'm', resolved.margin));
-  if (includeAll || partial.widthMode !== undefined || partial.widthPx !== undefined) {
+  if (partial.gap !== undefined) out.push(`${prefix}gap-[${Math.max(0, Math.round(resolved.gap))}px]`);
+  if (partial.padding !== undefined) out.push(...boxClasses(prefix, 'p', resolved.padding));
+  if (partial.margin !== undefined) out.push(...boxClasses(prefix, 'm', resolved.margin));
+  if (partial.widthMode !== undefined || partial.widthPx !== undefined) {
     out.push(`${prefix}${sizeClass('w', resolved.widthMode, resolved.widthPx)}`);
   }
-  if (includeAll || partial.heightMode !== undefined || partial.heightPx !== undefined) {
+  if (partial.heightMode !== undefined || partial.heightPx !== undefined) {
     out.push(`${prefix}${sizeClass('h', resolved.heightMode, resolved.heightPx)}`);
   }
-  if (includeAll || partial.radius !== undefined) {
+  if (partial.radius !== undefined) {
     out.push(resolved.radius >= 999 ? `${prefix}rounded-full` : `${prefix}rounded-[${Math.max(0, Math.round(resolved.radius))}px]`);
   }
-  if (includeAll || partial.fillHex !== undefined) {
-    out.push(`${prefix}bg-[${safeHex(resolved.fillHex)}]`);
-  }
-  if (includeAll || partial.fontSize !== undefined) {
-    out.push(`${prefix}text-[${Math.max(8, Math.round(resolved.fontSize))}px]`);
-  }
-  if (includeAll || partial.fontWeight !== undefined) {
-    out.push(`${prefix}font-[${resolved.fontWeight}]`);
-  }
-  if ((includeAll && resolved.opacity < 100) || (partial.opacity !== undefined && resolved.opacity < 100)) {
+  if (partial.fillHex !== undefined) out.push(`${prefix}bg-[${safeHex(resolved.fillHex)}]`);
+  if (partial.fontSize !== undefined) out.push(`${prefix}text-[${Math.max(8, Math.round(resolved.fontSize))}px]`);
+  if (partial.fontWeight !== undefined) out.push(`${prefix}font-[${resolved.fontWeight}]`);
+  if (partial.opacity !== undefined && resolved.opacity < 100) {
     out.push(`${prefix}opacity-${Math.max(0, Math.min(100, Math.round(resolved.opacity)))}`);
   }
   return out;
 }
 
+/** Writes only what a class or an edit set, and drops any selector class that sets the same property under the same variants. */
 export function buildCompleteTailwindTokens(
   selectorClasses: readonly string[],
-  baseSlice: StyleSlice,
-  overrides: Partial<Record<SlotKey, Partial<StyleSlice>>>,
+  baseSlice: Partial<StyleSlice>,
+  overrides: SlotOverrides,
 ): string[] {
-  const tokens: string[] = [...sanitizeClassTokens(selectorClasses)];
-  tokens.push(...tokensForPartialSlice(baseSlice, baseSlice, '', true));
+  const resolvedBase: StyleSlice = { ...DEFAULT_SLICE, ...baseSlice };
+  const emitted = tokensForPartialSlice(baseSlice, resolvedBase, '');
 
   for (const bp of ORDERED_BREAKPOINTS) {
     for (const st of ORDERED_STATES) {
@@ -203,12 +135,23 @@ export function buildCompleteTailwindTokens(
       const key: SlotKey = `${bp}:${st}`;
       const patch = overrides[key];
       if (!patch || Object.keys(patch).length === 0) continue;
-      const bpBase = bp === 'desktop' ? baseSlice : { ...baseSlice, ...overrides[`${bp}:default`] };
+      const bpBase = bp === 'desktop' ? resolvedBase : { ...resolvedBase, ...overrides[`${bp}:default`] };
       const resolved: StyleSlice = { ...bpBase, ...patch };
-      tokens.push(...tokensForPartialSlice(patch, resolved, prefixFor(bp, st), false));
+      emitted.push(...tokensForPartialSlice(patch, resolved, `${BREAKPOINT_PREFIX[bp]}${STATE_PREFIX[st]}`));
     }
   }
-  return sanitizeClassTokens(tokens);
+  const claimed = new Set(emitted.map(conflictKey).filter((key) => key !== null));
+  const kept = sanitizeClassTokens(selectorClasses).filter((cls) => {
+    const key = conflictKey(cls);
+    return key === null || !claimed.has(key);
+  });
+  return sanitizeClassTokens([...kept, ...emitted]);
+}
+
+function parsedFor(selectedClasses: readonly string[] | undefined): ParsedClasses {
+  return selectedClasses === undefined
+    ? { selector: [...DEFAULT_SELECTOR_CLASSES], base: {}, overrides: {} }
+    : parseSelectedClasses(sanitizeClassTokens(selectedClasses));
 }
 
 function springCurvePath(stiffness: number, damping: number): string {
@@ -250,52 +193,82 @@ export function DesignInspector({
     typeof selectedLine === 'number' &&
     Number.isInteger(selectedLine) &&
     selectedLine >= 1;
-  const effectiveSelectionKey = selectionId ?? '__default__';
+  const effectiveSelectionKey = `${selectionId ?? '__default__'}|${selectedClasses?.join(' ') ?? ''}`;
   const [trackedSelectionKey, setTrackedSelectionKey] = useState(effectiveSelectionKey);
-  const [selectorClasses, setSelectorClasses] = useState<readonly string[]>(() =>
-    selectedClasses !== undefined ? sanitizeClassTokens(selectedClasses) : [...DEFAULT_SELECTOR_CLASSES],
-  );
+  const [initial] = useState(() => parsedFor(selectedClasses));
+  const [selectorClasses, setSelectorClasses] = useState<readonly string[]>(initial.selector);
   const [classDraft, setClassDraft] = useState('');
-  const [bp, setBp] = useState<BreakpointId>('desktop');
-  const [elemState, setElemState] = useState<ElementStateId>('default');
-  const [baseSlice, setBaseSlice] = useState<StyleSlice>(DEFAULT_SLICE);
-  const [overrides, setOverrides] = useState<Partial<Record<SlotKey, Partial<StyleSlice>>>>({});
+  const [isSelectorExpanded, setIsSelectorExpanded] = useState(false);
+  const [hiddenClassCount, setHiddenClassCount] = useState(0);
+  const bp = usePreviewStore((state) => state.breakpoint);
+  const elemState = usePreviewStore((state) => state.elementState);
+  const setBp = usePreviewStore((state) => state.setBreakpoint);
+  const setElemState = usePreviewStore((state) => state.setElementState);
+  const appliesToFrames = usePreviewStore((state) => framesRendering(state.frameComponents, selectedPath));
+  const [baseSlice, setBaseSlice] = useState<Partial<StyleSlice>>(initial.base);
+  const [overrides, setOverrides] = useState<SlotOverrides>(initial.overrides);
   const [stiffness, setStiffness] = useState(420);
   const [damping, setDamping] = useState(30);
   const [copied, setCopied] = useState(false);
   const [writeOutcome, setWriteOutcome] = useState<'idle' | 'saved' | 'failed'>('idle');
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pillsRef = useRef<HTMLDivElement | null>(null);
 
   if (trackedSelectionKey !== effectiveSelectionKey) {
+    const parsed = parsedFor(selectedClasses);
     setTrackedSelectionKey(effectiveSelectionKey);
-    setSelectorClasses(
-      selectedClasses !== undefined ? sanitizeClassTokens(selectedClasses) : [...DEFAULT_SELECTOR_CLASSES],
-    );
+    setSelectorClasses(parsed.selector);
+    setBaseSlice(parsed.base);
+    setOverrides(parsed.overrides);
     setClassDraft('');
+    setIsSelectorExpanded(false);
   }
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+    pillsRef.current?.scrollTo({ top: 0 });
+  }, [trackedSelectionKey]);
+
+  useEffect(() => {
+    const pills = pillsRef.current;
+    if (pills === null || isSelectorExpanded) return;
+    const measure = (): void => {
+      const limit = pills.clientHeight;
+      setHiddenClassCount([...pills.children].filter((child) => (child as HTMLElement).offsetTop >= limit).length);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(pills);
+    return () => observer.disconnect();
+  }, [selectorClasses, isSelectorExpanded]);
 
   const slotKey: SlotKey = `${bp}:${elemState}`;
   const isBaseSlot = bp === 'desktop' && elemState === 'default';
+  const resolvedBase: StyleSlice = { ...DEFAULT_SLICE, ...baseSlice };
   const bpBaseSlice: StyleSlice =
-    bp === 'desktop' ? baseSlice : { ...baseSlice, ...overrides[`${bp}:default`] };
+    bp === 'desktop' ? resolvedBase : { ...resolvedBase, ...overrides[`${bp}:default`] };
   const slotOverride = isBaseSlot ? undefined : overrides[slotKey];
-  const current: StyleSlice = isBaseSlot ? baseSlice : { ...bpBaseSlice, ...slotOverride };
+  const current: StyleSlice = isBaseSlot ? resolvedBase : { ...bpBaseSlice, ...slotOverride };
   const hasSlotOverride = !isBaseSlot && slotOverride !== undefined && Object.keys(slotOverride).length > 0;
 
-  const hasBpAnyOverride = (checkBp: 'tablet' | 'phone'): boolean =>
+  const hasBpAnyOverride = (checkBp: Exclude<PreviewBreakpoint, 'desktop'>): boolean =>
     ORDERED_STATES.some((st) => {
       const entry = overrides[`${checkBp}:${st}`];
       return entry !== undefined && Object.keys(entry).length > 0;
     });
 
-  const update = <K extends keyof StyleSlice>(key: K, value: StyleSlice[K]): void => {
+  const updateMany = (patch: Partial<StyleSlice>): void => {
     if (isBaseSlot) {
-      setBaseSlice((prev) => ({ ...prev, [key]: value }));
+      setBaseSlice((prev) => ({ ...prev, ...patch }));
     } else {
       setOverrides((prev) => ({
         ...prev,
-        [slotKey]: { ...prev[slotKey], [key]: value },
+        [slotKey]: { ...prev[slotKey], ...patch },
       }));
     }
+  };
+
+  const update = <K extends keyof StyleSlice>(key: K, value: StyleSlice[K]): void => {
+    updateMany({ [key]: value });
   };
 
   const updateBoxSide = (boxKey: 'margin' | 'padding', side: keyof BoxSides, raw: string): void => {
@@ -391,34 +364,56 @@ export function DesignInspector({
         <span className="vc-insp-file-loc">{sourceDisplay}</span>
 
         <div className="vc-insp-selector-box" data-testid="insp-selector-bar">
-          {selectorClasses.map((cls) => (
-            <span key={cls} className="vc-insp-class-pill">
-              <span>{`.${cls}`}</span>
+          <div
+            ref={pillsRef}
+            className="vc-insp-selector-pills"
+            data-expanded={isSelectorExpanded}
+            data-testid="insp-selector-pills"
+          >
+            {selectorClasses.map((cls) => (
+              <span key={cls} className="vc-insp-class-pill">
+                <span>{`.${cls}`}</span>
+                <button
+                  type="button"
+                  aria-label={t('studioPanels.insp.removeClassAria', { name: cls })}
+                  className="vc-insp-class-remove"
+                  onClick={() => removeSelectorClass(cls)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="vc-insp-selector-foot">
+            <input
+              type="text"
+              aria-label={t('studioPanels.insp.addClassAria')}
+              placeholder={t('studioPanels.insp.addClassPlaceholder')}
+              className="vc-insp-class-input"
+              data-testid="insp-add-class-input"
+              value={classDraft}
+              onChange={(e) => setClassDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addSelectorClass();
+                }
+              }}
+            />
+            {(isSelectorExpanded || hiddenClassCount > 0) && (
               <button
                 type="button"
-                aria-label={t('studioPanels.insp.removeClassAria', { name: cls })}
-                className="vc-insp-class-remove"
-                onClick={() => removeSelectorClass(cls)}
+                className="vc-insp-more-toggle"
+                aria-expanded={isSelectorExpanded}
+                data-testid="insp-selector-more"
+                onClick={() => setIsSelectorExpanded(!isSelectorExpanded)}
               >
-                ×
+                {isSelectorExpanded
+                  ? t('studioPanels.insp.showFewerClasses')
+                  : t('studioPanels.insp.moreClasses', { count: hiddenClassCount })}
               </button>
-            </span>
-          ))}
-          <input
-            type="text"
-            aria-label={t('studioPanels.insp.addClassAria')}
-            placeholder={t('studioPanels.insp.addClassPlaceholder')}
-            className="vc-insp-class-input"
-            data-testid="insp-add-class-input"
-            value={classDraft}
-            onChange={(e) => setClassDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addSelectorClass();
-              }
-            }}
-          />
+            )}
+          </div>
         </div>
 
         <div className="vc-insp-strip" aria-label={t('studioPanels.insp.breakpointsAria')}>
@@ -472,7 +467,7 @@ export function DesignInspector({
         </div>
       </div>
 
-      <div className="vc-insp-scroll">
+      <div ref={scrollRef} className="vc-insp-scroll">
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
             <span>{t('studioPanels.insp.layout')}</span>
@@ -489,7 +484,7 @@ export function DesignInspector({
                 type="button"
                 className="vc-insp-chip"
                 data-active={current.layout === 'grid'}
-                onClick={() => update('layout', 'grid')}
+                onClick={() => updateMany({ layout: 'grid', gridCols: current.gridCols })}
               >
                 {t('studioPanels.insp.grid')}
               </button>
@@ -770,7 +765,7 @@ export function DesignInspector({
                 aria-label={t('studioPanels.insp.fontWeightAria')}
                 className="vc-insp-sel"
                 value={current.fontWeight}
-                onChange={(e) => update('fontWeight', e.target.value as '400' | '500' | '600')}
+                onChange={(e) => update('fontWeight', e.target.value as FontWeight)}
               >
                 <option value="400">{t('studioPanels.insp.weightReg')}</option>
                 <option value="500">{t('studioPanels.insp.weightMed')}</option>
@@ -843,6 +838,13 @@ export function DesignInspector({
             </button>
           </div>
         </div>
+        {hasValidMapping && appliesToFrames > 0 && (
+          <span className="vc-insp-applies" data-testid="insp-applies-to">
+            {appliesToFrames === 1
+              ? t('studioPanels.insp.appliesToOne')
+              : t('studioPanels.insp.appliesToMany', { count: appliesToFrames })}
+          </span>
+        )}
         <div className="vc-insp-code-box" data-testid="insp-tailwind-output">
           {tailwindClasses}
         </div>
