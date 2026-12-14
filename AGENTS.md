@@ -86,8 +86,8 @@ Do not preload the whole wiki. Stop once the question is grounded. Prefer the na
 
 **Source and tests win** if the wiki or CodeGraph index looks stale. A brief's unknowns and review items are verification gaps, not automatic requirements.
 
-MCP versions, telemetry (`DO_NOT_TRACK`), and local stdio bootstrap: `openwiki/ops/mcp-and-index.md`. Cloudflare Streamable HTTP MCP is the later multi-repo deploy target; Bifrost / AI Gateway are not required for this stack.
+Pinned versions, telemetry and the local stdio setup: `openwiki/ops/mcp-and-index.md`. The shared remote MCP for every Vespra repo: `openwiki/ops/remote-mcp.md`.
 
-Refresh OpenWiki via `.github/workflows/openwiki-update.yml` (manual/`workflow_dispatch` until API secrets exist). Check configuration and completed runs before relying on automatic updates. Prefer regenerating OpenWiki pages from source rather than hand-editing generated content; agent-facing map pages under `openwiki/` (including `ops/` and `vespra/`) may be edited when claims are verified against source.
+Refresh the wiki with `.github/workflows/openwiki-update.yml`, which runs only when started by hand until its API secret exists. Prefer regenerating pages from source to hand-editing them; a hand edit to a page under `openwiki/` cites the path it was checked against.
 
 <!-- OPENWIKI:END -->

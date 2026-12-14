@@ -1,72 +1,63 @@
 ---
 type: guide
 title: MCP and index (OpenWiki + CodeGraph)
-description: Pinned CLI versions, telemetry off, local stdio bootstrap, and the later Cloudflare remote MCP target.
+description: Pinned CLI versions, telemetry off, and the local stdio setup every Vespra repo shares.
 tags: [mcp, codegraph, openwiki, agents, ops]
 ---
 
-Agent-facing pin for the knowledge stack on this repo. Retrieval order lives in root `AGENTS.md` (wiki → CodeGraph → Read).
+The knowledge stack for this repo. The retrieval order lives in root `AGENTS.md`: wiki, then CodeGraph, then source.
 
 ## Versions
 
-| Tool | Pin | Role |
-|---|---|---|
-| **openwiki** | `0.9.0` | Narrative wiki under `openwiki/`; MCP: `openwiki mcp --host cursor` |
-| **codegraph** | `1.6.7` | Structural graph in gitignored `.codegraph/`; MCP: `codegraph serve --mcp --path <repo>` |
-
-Install examples (pick one host layout):
+| Tool | npm package | Pin | License | Role |
+|---|---|---|---|---|
+| OpenWiki | `openwiki` | `0.9.0` | MIT | Narrative wiki committed under `openwiki/` |
+| CodeGraph | `@colbymchenry/codegraph` | `1.6.7` | MIT | Symbol and call graph in the gitignored `.codegraph/` |
 
 ```bash
-npm install --global openwiki@0.9.0
-# CodeGraph: follow upstream install for 1.6.7 (e.g. codegraph CLI that reports 1.6.7)
-codegraph --version   # expect 1.6.7
+npm install --global openwiki@0.9.0 @colbymchenry/codegraph@1.6.7
+codegraph version   # 1.6.7
 ```
+
+Both MCP servers speak stdio only. A remote host wraps them; see [Remote MCP](remote-mcp.md).
 
 ## Telemetry
 
-- Prefer `DO_NOT_TRACK=1` in agent / MCP environments.
-- CodeGraph: `codegraph telemetry off` (or equivalent) so local indexing does not phone home by default.
+- Set `DO_NOT_TRACK=1` in agent and MCP environments.
+- Run `codegraph telemetry off` once per machine, or start the server with `--no-telemetry` (same as `CODEGRAPH_TELEMETRY=0`).
 
-## Local stdio (day-0 bootstrap)
+## Local stdio
 
-Cursor / compatible hosts — example `mcp.json` entries (paths vary by machine):
+`mcp.json` entries for Cursor and compatible hosts:
 
 ```json
 {
   "mcpServers": {
     "openwiki": {
       "command": "openwiki",
-      "args": ["mcp", "--host", "cursor"]
+      "args": ["mcp", "--host", "cursor"],
+      "env": { "DO_NOT_TRACK": "1" }
     },
     "codegraph": {
       "type": "stdio",
       "command": "codegraph",
-      "args": ["serve", "--mcp", "--path", "${workspaceFolder}"]
+      "args": ["serve", "--mcp", "--no-telemetry", "--path", "${workspaceFolder}"]
     }
   }
 }
 ```
 
-Index once per clone (or after large pulls):
+Build the graph once per clone, and again after a large pull:
 
 ```bash
-cd /path/to/vespra-canvas
-codegraph   # creates .codegraph/ (gitignored)
+codegraph init    # creates .codegraph/
+codegraph sync    # after pulls; the MCP server's watcher also syncs while it runs
 ```
 
-Optional human UIs (reuse upstream; not a Vespra product shell):
+`.codegraph/` is never committed: it is a SQLite database of a few hundred MB, and it is machine-specific. Root `.gitignore` excludes it.
 
-- OpenWiki visualize — typically `:4321`
-- CodeGraph UI — typically `:4747` with `CODEGRAPH_UI=1`
+Optional local viewers, upstream as shipped: OpenWiki's visualizer and the CodeGraph UI.
 
-`.codegraph/` must never be committed (~hundreds of MB SQLite). Root `.gitignore` already excludes it.
+## Refreshing the wiki
 
-## Later: Cloudflare remote MCP (multi-repo)
-
-Local stdio is bootstrap. The durable multi-repo path is: CI indexes OpenWiki + CodeGraph per repo → store artifact (e.g. R2 / GH artifact) → long-lived **Streamable HTTP MCP** query host on Cloudflare (Containers / Worker+R2). Optional CF MCP Portal can sit in front for Access.
-
-**Out of scope for this stack:** Bifrost Virtual MCP wiring, Cloudflare AI Gateway (model routing), Temporal always-on regen, custom React knowledge admin UI.
-
-## OpenWiki refresh
-
-`.github/workflows/openwiki-update.yml` — `workflow_dispatch` and a daily cron; needs `OPENAI_API_KEY` (and related) secrets before scheduled runs succeed. Manual: `openwiki code --update` from a checkout with full Git history.
+`.github/workflows/openwiki-update.yml` runs `openwiki code --update` and opens a docs PR. It runs only when started by hand until the `OPENAI_API_KEY` repository secret exists. Locally, run `openwiki code --update` from a checkout with full Git history.
