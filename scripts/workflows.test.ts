@@ -72,9 +72,12 @@ test('repository dependency installs use the committed lockfile and an exact Bun
     for (const job of Object.values(workflow(file).parsed.jobs)) {
       const steps = job.steps ?? [];
       const setup = steps.filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
+      const installs = steps.filter((step) => step.run?.includes('bun install'));
+      // Manual ops workflows may install third-party CLIs with npm and never touch Bun.
+      if (setup.length === 0 && installs.length === 0) continue;
       expect(setup).toHaveLength(1);
       expect(setup[0]?.with?.['bun-version']).toMatch(/^\d+\.\d+\.\d+$/);
-      for (const install of steps.filter((step) => step.run?.includes('bun install'))) {
+      for (const install of installs) {
         expect(install.run).toBe('bun install --frozen-lockfile');
       }
     }
