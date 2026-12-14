@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Play, RotateCw, Server, ShieldAlert, Square } from 'lucide-react';
+import { CheckCircle2, Play, Server, Square } from 'lucide-react';
+import type { ServerEntryState } from '@studio/events';
+import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
 import {
@@ -14,71 +16,6 @@ import './stack.css';
 
 type StackTab = 'services' | 'api' | 'data';
 
-interface ServiceUnit {
-  id: string;
-  name: string;
-  runtime: string;
-  port: number;
-  running: boolean;
-  latency: string;
-}
-
-const INITIAL_SERVICES: readonly ServiceUnit[] = [
-  { id: 'web', name: 'web', runtime: 'Frontend Dev Server', port: 3000, running: true, latency: '12ms' },
-  { id: 'api', name: 'api', runtime: 'Hono / REST + RPC Server', port: 8787, running: true, latency: '4ms' },
-  { id: 'db', name: 'db', runtime: 'PostgreSQL 16 (Worktree Branch)', port: 5432, running: true, latency: '2ms' },
-  { id: 'worker', name: 'worker', runtime: 'Background Queue Consumer', port: 9100, running: false, latency: 'idle' },
-];
-
-const FALLBACK_ENDPOINTS: readonly DiscoveredApiEndpoint[] = [
-  {
-    id: 'list-projects',
-    method: 'GET',
-    path: '/api/v1/projects',
-    file: 'src/app/api/v1/projects/route.ts',
-    sampleResponse: '{\n  "status": 200,\n  "items": [{ "id": "prj_01", "name": "Checkout v2", "live": true }],\n  "durationMs": 9\n}',
-  },
-  {
-    id: 'create-checkout',
-    method: 'POST',
-    path: '/api/v1/checkout/session',
-    file: 'src/app/api/v1/checkout/session/route.ts',
-    sampleResponse: '{\n  "status": 201,\n  "sessionId": "cs_live_98a1f",\n  "currency": "USD",\n  "durationMs": 18\n}',
-  },
-  {
-    id: 'save-theme-action',
-    method: 'ACT',
-    path: 'updateWorkspaceTokens()',
-    file: 'src/actions/workspace.ts',
-    sampleResponse: '{\n  "ok": true,\n  "revalidated": ["/dashboard", "/pricing"],\n  "durationMs": 6\n}',
-  },
-];
-
-const FALLBACK_TABLES: readonly DiscoveredSchemaTable[] = [
-  {
-    name: 'workspaces',
-    orm: 'packages/db/schema.ts',
-    columns: ['id uuid', 'slug text', 'plan text', 'created_at timestamp'],
-  },
-  {
-    name: 'deployments',
-    orm: 'packages/db/schema.ts',
-    columns: ['id uuid', 'workspace_id uuid', 'branch text', 'status text'],
-  },
-  {
-    name: 'design_tokens',
-    orm: 'packages/db/schema.ts',
-    columns: ['id uuid', 'name text', 'value jsonb'],
-  },
-];
-
-const FALLBACK_ENV: readonly EnvContractEntry[] = [
-  { key: 'DATABASE_URL', scope: 'server', documented: true },
-  { key: 'SESSION_SECRET', scope: 'server', documented: true },
-  { key: 'NEXT_PUBLIC_API_ORIGIN', scope: 'public', documented: true },
-  { key: 'WEBHOOK_SIGNING_SECRET', scope: 'worker', documented: false },
-];
-
 const FRAMEWORK_ORDER: readonly FrameworkId[] = [
   'nextjs',
   'tanstack',
@@ -88,15 +25,25 @@ const FRAMEWORK_ORDER: readonly FrameworkId[] = [
   'vite-react',
 ];
 
-export function StackBackendPanel(): React.JSX.Element {
+function isServerActive(entry: ServerEntryState): boolean {
+  return entry.status === 'running' || entry.status === 'starting' || entry.status === 'stop-failed';
+}
+
+export interface StackBackendPanelProps {
+  serverEntries?: readonly ServerEntryState[] | undefined;
+  copiedEnvCount?: number | undefined;
+}
+
+export function StackBackendPanel({
+  serverEntries = [],
+  copiedEnvCount = 0,
+}: StackBackendPanelProps): React.JSX.Element {
   const [tab, setTab] = useState<StackTab>('services');
   const [frameworkId, setFrameworkId] = useState<FrameworkId>('nextjs');
-  const [services, setServices] = useState<readonly ServiceUnit[]>(INITIAL_SERVICES);
-  const [endpoints, setEndpoints] = useState<readonly DiscoveredApiEndpoint[]>(FALLBACK_ENDPOINTS);
-  const [tables, setTables] = useState<readonly DiscoveredSchemaTable[]>(FALLBACK_TABLES);
-  const [envContract, setEnvContract] = useState<readonly EnvContractEntry[]>(FALLBACK_ENV);
-  const [testedEndpointId, setTestedEndpointId] = useState<string | null>(FALLBACK_ENDPOINTS[0]!.id);
-  const [seedCount, setSeedCount] = useState(0);
+  const [endpoints, setEndpoints] = useState<readonly DiscoveredApiEndpoint[]>([]);
+  const [tables, setTables] = useState<readonly DiscoveredSchemaTable[]>([]);
+  const [envContract, setEnvContract] = useState<readonly EnvContractEntry[]>([]);
+  const [testedEndpointId, setTestedEndpointId] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -105,12 +52,10 @@ export function StackBackendPanel(): React.JSX.Element {
       .then((res) => {
         if (!active || !res) return;
         setFrameworkId(res.framework.id);
-        if (res.endpoints.length > 0) {
-          setEndpoints(res.endpoints);
-          setTestedEndpointId(res.endpoints[0]!.id);
-        }
-        if (res.tables.length > 0) setTables(res.tables);
-        if (res.envContract.length > 0) setEnvContract(res.envContract);
+        setEndpoints(res.endpoints);
+        setTestedEndpointId(res.endpoints[0]?.id ?? null);
+        setTables(res.tables);
+        setEnvContract(res.envContract);
       })
       .catch(ignoreRefusal('sidebar', 'stack scan'));
     return () => {
@@ -119,29 +64,28 @@ export function StackBackendPanel(): React.JSX.Element {
   }, []);
 
   const framework = FRAMEWORK_PROFILES[frameworkId];
+  const activeServers = serverEntries.filter(isServerActive).length;
 
-  const toggleService = (id: string): void => {
-    setServices((prev) =>
-      prev.map((svc) =>
-        svc.id === id
-          ? { ...svc, running: !svc.running, latency: !svc.running ? '8ms' : 'stopped' }
-          : svc,
-      ),
-    );
+  const toggleTrackedServer = (entry: ServerEntryState): void => {
+    const active = isServerActive(entry);
+    studio().serverIntent({
+      press: active ? 'stop' : 'start',
+      entryId: entry.entryId,
+    });
   };
-
-  const runningCount = services.filter((s) => s.running).length;
 
   return (
     <div className="vc-stk-root" data-testid="stack-backend-panel">
       <div className="vc-stk-head">
         <div className="vc-stk-head-top">
-          <span className="vc-stk-title">Stack & Backend</span>
-          <span className="vc-stk-muted">{`${runningCount}/${services.length} services up`}</span>
+          <span className="vc-stk-title">{t('studioPanels.stack.title')}</span>
+          <span className="vc-stk-muted">
+            {t('studioPanels.stack.servicesUp', { running: activeServers, total: serverEntries.length })}
+          </span>
         </div>
 
         <select
-          aria-label="Framework adapter"
+          aria-label={t('studioPanels.stack.frameworkAria')}
           className="vc-stk-select"
           data-testid="stack-framework-select"
           value={frameworkId}
@@ -154,7 +98,7 @@ export function StackBackendPanel(): React.JSX.Element {
           ))}
         </select>
 
-        <div className="vc-stk-tabs" role="tablist" aria-label="Backend workbench views">
+        <div className="vc-stk-tabs" role="tablist" aria-label={t('studioPanels.stack.tabsAria')}>
           <button
             type="button"
             role="tab"
@@ -164,7 +108,7 @@ export function StackBackendPanel(): React.JSX.Element {
             data-testid="stack-tab-services"
             onClick={() => setTab('services')}
           >
-            Services
+            {t('studioPanels.stack.servicesTab')}
           </button>
           <button
             type="button"
@@ -175,7 +119,7 @@ export function StackBackendPanel(): React.JSX.Element {
             data-testid="stack-tab-api"
             onClick={() => setTab('api')}
           >
-            API & Actions
+            {t('studioPanels.stack.apiTab')}
           </button>
           <button
             type="button"
@@ -186,7 +130,7 @@ export function StackBackendPanel(): React.JSX.Element {
             data-testid="stack-tab-data"
             onClick={() => setTab('data')}
           >
-            Data & Env
+            {t('studioPanels.stack.dataTab')}
           </button>
         </div>
       </div>
@@ -198,112 +142,139 @@ export function StackBackendPanel(): React.JSX.Element {
         </div>
 
         {tab === 'services' ? (
-          <>
-            {services.map((svc) => (
-              <div key={svc.id} className="vc-stk-card" data-testid={`stack-service-${svc.id}`}>
-                <div className="vc-stk-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <span className="vc-stk-dot" data-status={svc.running ? 'running' : 'stopped'} />
-                    <Server size={12} />
-                    <span className="vc-stk-mono">{svc.name}</span>
-                    <span className="vc-stk-muted">{`:${svc.port}`}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="vc-stk-btn"
-                    onClick={() => toggleService(svc.id)}
-                  >
-                    {svc.running ? <Square size={10} /> : <Play size={10} />}
-                    <span>{svc.running ? 'Stop' : 'Start'}</span>
-                  </button>
-                </div>
-                <div className="vc-stk-row">
-                  <span className="vc-stk-muted">{svc.runtime}</span>
-                  <span className="vc-stk-mono" style={{ fontSize: 10, color: '#9ca3af' }}>{svc.latency}</span>
-                </div>
-              </div>
-            ))}
-
-            <pre className="vc-stk-log" data-testid="stack-service-log">
-              {`[web :3000] ready — HMR + fiber bridge connected\n[api :8787] 200 GET /api/v1/projects (9ms)\n[db  :5432] worktree branch schema synced (${tables.length} tables)${seedCount > 0 ? `\n[db  :5432] seeded 24 fixture rows (run #${seedCount})` : ''}`}
-            </pre>
-          </>
-        ) : tab === 'api' ? (
-          <>
-            {endpoints.map((ep) => {
-              const isOpen = testedEndpointId === ep.id;
-              return (
-                <div key={ep.id} className="vc-stk-card" data-testid={`stack-endpoint-${ep.id}`}>
-                  <div className="vc-stk-row">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <span className="vc-stk-method" data-method={ep.method === 'PATCH' || ep.method === 'DELETE' ? 'POST' : ep.method}>
-                        {ep.method}
-                      </span>
-                      <span className="vc-stk-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {ep.path}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="vc-stk-btn"
-                      onClick={() => setTestedEndpointId(isOpen ? null : ep.id)}
-                    >
-                      <Play size={10} />
-                      <span>{isOpen ? 'Hide' : 'Test'}</span>
-                    </button>
-                  </div>
-                  <span className="vc-stk-muted">{ep.file}</span>
-                  {isOpen && <pre className="vc-stk-log">{ep.sampleResponse}</pre>}
-                </div>
-              );
-            })}
-          </>
-        ) : (
-          <>
-            <div className="vc-stk-row">
-              <span className="vc-stk-muted">Worktree Schema ({tables.length} tables)</span>
+          serverEntries.length === 0 ? (
+            <div className="vc-stk-card" data-testid="stack-no-servers">
+              <span className="vc-stk-muted">{t('studioPanels.stack.noServers')}</span>
               <button
                 type="button"
                 className="vc-stk-btn"
-                onClick={() => setSeedCount((c) => c + 1)}
-                data-testid="stack-seed-btn"
+                onClick={() => studio().serverIntent({ press: 'start' })}
+                data-testid="stack-start-project"
               >
-                <RotateCw size={10} />
-                <span>{seedCount > 0 ? `Seeded (#${seedCount})` : 'Run Worktree Seed'}</span>
+                <Play size={10} />
+                <span>{t('studioPanels.stack.startProject')}</span>
               </button>
             </div>
-
-            {tables.map((tbl) => (
-              <div key={tbl.name} className="vc-stk-card">
-                <div className="vc-stk-row">
-                  <span className="vc-stk-mono">{tbl.name}</span>
-                  <span className="vc-stk-muted">{tbl.orm}</span>
-                </div>
-                <div className="vc-stk-col-list">
-                  {tbl.columns.map((col) => (
-                    <span key={col} className="vc-stk-mono" style={{ fontSize: 10.5, color: '#a1a1aa' }}>
-                      {col}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
-
-            <span className="vc-stk-muted">.env Contract (Values Redacted)</span>
-            <div className="vc-stk-card">
-              {envContract.map((envItem) => (
-                <div key={envItem.key} className="vc-stk-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    {envItem.documented ? (
-                      <CheckCircle2 size={12} color="#22c55e" />
-                    ) : (
-                      <ShieldAlert size={12} color="#f59e0b" />
-                    )}
-                    <span className="vc-stk-mono" style={{ fontSize: 10.5 }}>{envItem.key}</span>
+          ) : (
+            <>
+              {serverEntries.map((svc) => {
+                const running = isServerActive(svc);
+                const canControl = svc.ownership !== 'users-own';
+                return (
+                  <div key={svc.entryId} className="vc-stk-card" data-testid={`stack-service-${svc.entryId}`}>
+                    <div className="vc-stk-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <span className="vc-stk-dot" data-status={running ? 'running' : 'stopped'} />
+                        <Server size={12} />
+                        <span className="vc-stk-mono">{svc.folderName}</span>
+                        {svc.port !== undefined && <span className="vc-stk-muted">{`:${String(svc.port)}`}</span>}
+                      </div>
+                      {canControl && (
+                        <button
+                          type="button"
+                          className="vc-stk-btn"
+                          onClick={() => toggleTrackedServer(svc)}
+                        >
+                          {running ? <Square size={10} /> : <Play size={10} />}
+                          <span>{running ? t('studioPanels.stack.stop') : t('studioPanels.stack.start')}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="vc-stk-row">
+                      <span className="vc-stk-muted">{svc.ownership}</span>
+                      <span className="vc-stk-mono" style={{ fontSize: 10, color: '#9ca3af' }}>{svc.status}</span>
+                    </div>
                   </div>
-                  <span className="vc-stk-muted">{envItem.scope}</span>
+                );
+              })}
+            </>
+          )
+        ) : tab === 'api' ? (
+          endpoints.length === 0 ? (
+            <div className="vc-stk-card">
+              <span className="vc-stk-muted">{t('studioPanels.stack.noEndpoints')}</span>
+            </div>
+          ) : (
+            <>
+              {endpoints.map((ep) => {
+                const isOpen = testedEndpointId === ep.id;
+                return (
+                  <div key={ep.id} className="vc-stk-card" data-testid={`stack-endpoint-${ep.id}`}>
+                    <div className="vc-stk-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span className="vc-stk-method" data-method={ep.method === 'PATCH' || ep.method === 'DELETE' ? 'POST' : ep.method}>
+                          {ep.method}
+                        </span>
+                        <span className="vc-stk-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ep.path}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="vc-stk-btn"
+                        onClick={() => setTestedEndpointId(isOpen ? null : ep.id)}
+                      >
+                        <Play size={10} />
+                        <span>{isOpen ? t('studioPanels.stack.hide') : t('studioPanels.stack.test')}</span>
+                      </button>
+                    </div>
+                    <span className="vc-stk-muted">{ep.file}</span>
+                    {isOpen && <pre className="vc-stk-log">{ep.sampleResponse}</pre>}
+                  </div>
+                );
+              })}
+            </>
+          )
+        ) : (
+          <>
+            <div className="vc-stk-row">
+              <span className="vc-stk-muted">
+                {t('studioPanels.stack.worktreeSchema', { count: tables.length })}
+              </span>
+              {copiedEnvCount > 0 && (
+                <span className="vc-stk-muted">
+                  {t('studioPanels.stack.copiedEnvCount', { count: copiedEnvCount })}
+                </span>
+              )}
+            </div>
+
+            {tables.length === 0 ? (
+              <div className="vc-stk-card">
+                <span className="vc-stk-muted">{t('studioPanels.stack.noTables')}</span>
+              </div>
+            ) : (
+              tables.map((tbl) => (
+                <div key={tbl.name} className="vc-stk-card">
+                  <div className="vc-stk-row">
+                    <span className="vc-stk-mono">{tbl.name}</span>
+                    <span className="vc-stk-muted">{tbl.orm}</span>
+                  </div>
+                  <div className="vc-stk-col-list">
+                    {tbl.columns.map((col) => (
+                      <span key={col} className="vc-stk-mono" style={{ fontSize: 10.5, color: '#a1a1aa' }}>
+                        {col}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              ))}
+              ))
+            )}
+
+            <span className="vc-stk-muted">{t('studioPanels.stack.envRefs')}</span>
+            <div className="vc-stk-card">
+              {envContract.length === 0 ? (
+                <span className="vc-stk-muted">{t('studioPanels.stack.noEnvRefs')}</span>
+              ) : (
+                envContract.map((envItem) => (
+                  <div key={envItem.key} className="vc-stk-row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <CheckCircle2 size={12} color="#22c55e" />
+                      <span className="vc-stk-mono" style={{ fontSize: 10.5 }}>{envItem.key}</span>
+                    </div>
+                    <span className="vc-stk-muted">{envItem.scope}</span>
+                  </div>
+                ))
+              )}
             </div>
           </>
         )}

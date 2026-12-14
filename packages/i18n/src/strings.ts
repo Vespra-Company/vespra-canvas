@@ -30,6 +30,7 @@ import reset from './locales/en/reset.json' with { type: 'json' };
 import settings from './locales/en/settings.json' with { type: 'json' };
 import setup from './locales/en/setup.json' with { type: 'json' };
 import sidebar from './locales/en/sidebar.json' with { type: 'json' };
+import studioPanels from './locales/en/studioPanels.json' with { type: 'json' };
 import tabs from './locales/en/tabs.json' with { type: 'json' };
 import taskManager from './locales/en/taskManager.json' with { type: 'json' };
 import telemetry from './locales/en/telemetry.json' with { type: 'json' };
@@ -40,7 +41,7 @@ import update from './locales/en/update.json' with { type: 'json' };
 import workspace from './locales/en/workspace.json' with { type: 'json' };
 import { edition, type EditionKey } from './edition/cloud.js';
 
-const shared = { ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace };
+const shared = { ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...studioPanels, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace };
 
 export type StringKey = keyof typeof shared | EditionKey;
 

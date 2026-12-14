@@ -109,15 +109,15 @@ const LAB_FILE_CONTENTS = new Map<string, string>([
   ],
   [
     'src/app/api/v1/projects/route.ts',
-    `export async function GET() {\n  return Response.json({ items: [] });\n}\n`,
+    `export async function GET() {\n  const dbUrl = process.env.DATABASE_URL;\n  const origin = process.env.NEXT_PUBLIC_API_ORIGIN;\n  return Response.json({ items: [], ready: Boolean(dbUrl && origin) });\n}\n`,
   ],
   [
     'src/app/api/v1/checkout/session/route.ts',
-    `export async function POST() {\n  return Response.json({ sessionId: 'cs_live_01' }, { status: 201 });\n}\n`,
+    `export async function POST() {\n  const webhook = process.env.WEBHOOK_SIGNING_SECRET;\n  return Response.json({ sessionId: 'cs_live_01', signed: Boolean(webhook) }, { status: 201 });\n}\n`,
   ],
   [
     'src/actions/workspace.ts',
-    `'use server';\n\nexport async function updateWorkspaceTokens() {\n  return { ok: true };\n}\n`,
+    `'use server';\n\nexport async function updateWorkspaceTokens() {\n  const secret = process.env.SESSION_SECRET;\n  return { ok: Boolean(secret) };\n}\n`,
   ],
   [
     'packages/db/schema.ts',

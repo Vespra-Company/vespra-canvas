@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Grid2x2, Plus } from 'lucide-react';
-import type { CodeSnapshot } from '@studio/events';
+import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
 import {
+  parseCssColorTokens,
   replaceCssVariableHex,
   scanProjectDesignSystem,
   wcagBadgeAgainstWhiteOrBlack,
@@ -84,6 +85,28 @@ function variantButtonStyle(variant: VariantName, size: SizeName): React.CSSProp
   }
 }
 
+async function writeTokenWithRetry(
+  filePath: string,
+  cssVar: string,
+  nextHex: string,
+): Promise<{ ok: true; text: string } | { ok: false; latestText: string | null }> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fresh = await studio().codeRead({ path: filePath });
+    if (!fresh.ok) return { ok: false, latestText: null };
+    const updatedCss = replaceCssVariableHex(fresh.text, cssVar, nextHex);
+    if (updatedCss === fresh.text) return { ok: true, text: fresh.text };
+    const written = await studio().codeWrite({
+      path: filePath,
+      text: updatedCss,
+      expected: fresh.snapshot,
+    });
+    if (written.ok) return { ok: true, text: updatedCss };
+    if (written.code !== 'stale') return { ok: false, latestText: fresh.text };
+  }
+  const fallback = await studio().codeRead({ path: filePath });
+  return { ok: false, latestText: fallback.ok ? fallback.text : null };
+}
+
 export interface DesignSystemPanelProps {
   onInsertSnippet?: (snippet: string) => void;
 }
@@ -97,9 +120,10 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
   const [activeSize, setActiveSize] = useState<SizeName>('md');
   const [matrixOpenId, setMatrixOpenId] = useState<string | null>(FALLBACK_COMPONENTS[0]!.id);
   const [colors, setColors] = useState<readonly DiscoveredColorToken[]>(FALLBACK_COLORS);
-  const [tokenFile, setTokenFile] = useState<{ path: string; snapshot: CodeSnapshot; text: string } | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [tokenFilePath, setTokenFilePath] = useState<string | null>(null);
+  const [syncBadgeStatus, setSyncBadgeStatus] = useState<'idle' | 'synced' | 'failed'>('idle');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -115,8 +139,8 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
         if (res.colors.length > 0) {
           setColors(res.colors);
         }
-        if (res.tokenFilePath && res.tokenSnapshot && res.tokenFileText !== null) {
-          setTokenFile({ path: res.tokenFilePath, snapshot: res.tokenSnapshot, text: res.tokenFileText });
+        if (res.tokenFilePath) {
+          setTokenFilePath(res.tokenFilePath);
         }
       })
       .catch(ignoreRefusal('sidebar', 'design system scan'));
@@ -155,21 +179,25 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
           : tok,
       ),
     );
-    if (isFullHex && tokenFile) {
-      const updatedCss = replaceCssVariableHex(tokenFile.text, cssVar, normalized);
-      if (updatedCss !== tokenFile.text) {
-        studio()
-          .codeWrite({ path: tokenFile.path, text: updatedCss, expected: tokenFile.snapshot })
-          .then((written) => {
-            if (written.ok) {
-              setTokenFile({ path: tokenFile.path, snapshot: written.snapshot, text: updatedCss });
-              setSavedNotice('Synced');
-              setTimeout(() => setSavedNotice(null), 1500);
-            }
-          })
-          .catch(ignoreRefusal('sidebar', 'token write'));
-      }
-    }
+    if (!isFullHex || !tokenFilePath) return;
+
+    const targetPath = tokenFilePath;
+    writeChainRef.current = writeChainRef.current
+      .then(async () => {
+        const outcome = await writeTokenWithRetry(targetPath, cssVar, normalized);
+        if (outcome.ok) {
+          setSyncBadgeStatus('synced');
+          setTimeout(() => setSyncBadgeStatus('idle'), 1500);
+        } else {
+          setSyncBadgeStatus('failed');
+          if (outcome.latestText !== null) {
+            const diskTokens = parseCssColorTokens(outcome.latestText, targetPath);
+            if (diskTokens.length > 0) setColors(diskTokens);
+          }
+          setTimeout(() => setSyncBadgeStatus('idle'), 1800);
+        }
+      })
+      .catch(ignoreRefusal('sidebar', 'token write'));
   };
 
   const copyToken = (id: string, text: string): void => {
@@ -178,17 +206,32 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
     setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1200);
   };
 
+  const badgeText =
+    syncBadgeStatus === 'synced'
+      ? t('studioPanels.ds.synced')
+      : syncBadgeStatus === 'failed'
+        ? t('studioPanels.ds.saveFailed')
+        : tokenFilePath
+          ? (tokenFilePath.split('/').pop() ?? t('studioPanels.ds.variablesBadge'))
+          : t('studioPanels.ds.variablesBadge');
+
+  const matrixStates = [
+    t('studioPanels.ds.stateDefault'),
+    t('studioPanels.ds.stateHover'),
+    t('studioPanels.ds.stateDisabled'),
+  ] as const;
+
   return (
     <div className="vc-ds-root" data-testid="design-system-panel">
       <div className="vc-ds-header">
         <div className="vc-ds-title-row">
-          <span className="vc-ds-title">Design System</span>
+          <span className="vc-ds-title">{t('studioPanels.ds.title')}</span>
           <span className="vc-ds-badge" data-testid="ds-sync-badge">
-            {savedNotice ?? (tokenFile ? tokenFile.path.split('/').pop() : 'Variables')}
+            {badgeText}
           </span>
         </div>
 
-        <div className="vc-ds-tabs" role="tablist" aria-label="Design system sections">
+        <div className="vc-ds-tabs" role="tablist" aria-label={t('studioPanels.ds.tabsAria')}>
           <button
             type="button"
             role="tab"
@@ -198,7 +241,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             data-testid="ds-tab-components"
             onClick={() => setTab('components')}
           >
-            Components ({components.length})
+            {t('studioPanels.ds.componentsTab', { count: components.length })}
           </button>
           <button
             type="button"
@@ -209,14 +252,15 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             data-testid="ds-tab-tokens"
             onClick={() => setTab('tokens')}
           >
-            Variables ({colors.length + TYPE_SCALE.length})
+            {t('studioPanels.ds.variablesTab', { count: colors.length + TYPE_SCALE.length })}
           </button>
         </div>
 
         <input
           type="search"
           className="vc-ds-search"
-          placeholder={tab === 'components' ? 'Filter components, props, paths…' : 'Filter CSS variables & scales…'}
+          aria-label={tab === 'components' ? t('studioPanels.ds.searchComponents') : t('studioPanels.ds.searchVariables')}
+          placeholder={tab === 'components' ? t('studioPanels.ds.searchComponents') : t('studioPanels.ds.searchVariables')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="ds-search-input"
@@ -227,7 +271,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
         {tab === 'components' ? (
           <>
             <div className="vc-ds-section-label">
-              <span>Worktree Components</span>
+              <span>{t('studioPanels.ds.worktreeComponents')}</span>
               <span>CVA / TSX</span>
             </div>
 
@@ -291,7 +335,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
 
                   {isMatrixOpen && (
                     <div className="vc-ds-matrix-grid" data-testid={`ds-matrix-${comp.name.toLowerCase()}`}>
-                      {(['Default', 'Hover', 'Disabled'] as const).map((stateName, idx) => (
+                      {matrixStates.map((stateName, idx) => (
                         <div key={stateName} className="vc-ds-matrix-cell" style={{ opacity: idx === 2 ? 0.45 : 1 }}>
                           <span
                             className="vc-ds-preview-btn"
@@ -318,7 +362,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                       }}
                     >
                       {copiedId === comp.id ? <Check size={12} /> : <Plus size={12} />}
-                      <span>{copiedId === comp.id ? 'Copied JSX' : 'Insert JSX'}</span>
+                      <span>{copiedId === comp.id ? t('studioPanels.ds.copiedJsx') : t('studioPanels.ds.insertJsx')}</span>
                     </button>
                     <button
                       type="button"
@@ -326,7 +370,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                       onClick={() => setMatrixOpenId(isMatrixOpen ? null : comp.id)}
                     >
                       <Grid2x2 size={12} />
-                      <span>{isMatrixOpen ? 'Hide States' : 'State Matrix'}</span>
+                      <span>{isMatrixOpen ? t('studioPanels.ds.hideStates') : t('studioPanels.ds.stateMatrix')}</span>
                     </button>
                   </div>
                 </div>
@@ -336,8 +380,8 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
         ) : (
           <>
             <div className="vc-ds-section-label">
-              <span>Color Variables</span>
-              <span>{tokenFile ? tokenFile.path : 'CSS :root'}</span>
+              <span>{t('studioPanels.ds.colorVariables')}</span>
+              <span>{tokenFilePath ?? 'CSS :root'}</span>
             </div>
             {filteredColors.map((tok) => (
               <div key={tok.id} className="vc-ds-token-row" data-testid={`ds-token-${tok.id}`}>
@@ -356,7 +400,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                     />
                     <input
                       type="text"
-                      aria-label={`${tok.cssVar} hex`}
+                      aria-label={t('studioPanels.ds.hexAria', { name: tok.cssVar })}
                       className="vc-ds-token-val"
                       value={tok.value}
                       onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
@@ -365,7 +409,8 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                   <button
                     type="button"
                     className="vc-ds-pill"
-                    title="Copy CSS var"
+                    aria-label={t('studioPanels.ds.copyCssVar')}
+                    title={t('studioPanels.ds.copyCssVar')}
                     onClick={() => copyToken(tok.id, `var(${tok.cssVar})`)}
                   >
                     {copiedId === tok.id ? <Check size={10} /> : <Copy size={10} />}
@@ -375,8 +420,8 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             ))}
 
             <div className="vc-ds-section-label">
-              <span>Typography Scale</span>
-              <span>1.125 Ratio</span>
+              <span>{t('studioPanels.ds.typographyScale')}</span>
+              <span>{t('studioPanels.ds.ratioBadge')}</span>
             </div>
             {TYPE_SCALE.map((item) => (
               <div key={item.token} className="vc-ds-token-row">
@@ -389,8 +434,8 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             ))}
 
             <div className="vc-ds-section-label">
-              <span>Spacing Ladder</span>
-              <span>4px Base</span>
+              <span>{t('studioPanels.ds.spacingLadder')}</span>
+              <span>{t('studioPanels.ds.baseBadge')}</span>
             </div>
             <div className="vc-ds-card">
               {SPACING_SCALE.map((px) => (

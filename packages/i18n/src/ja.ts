@@ -30,6 +30,7 @@ import reset from './locales/ja/reset.json' with { type: 'json' };
 import settings from './locales/ja/settings.json' with { type: 'json' };
 import setup from './locales/ja/setup.json' with { type: 'json' };
 import sidebar from './locales/ja/sidebar.json' with { type: 'json' };
+import studioPanels from './locales/ja/studioPanels.json' with { type: 'json' };
 import tabs from './locales/ja/tabs.json' with { type: 'json' };
 import taskManager from './locales/ja/taskManager.json' with { type: 'json' };
 import telemetry from './locales/ja/telemetry.json' with { type: 'json' };
@@ -42,6 +43,6 @@ import { edition } from './edition/cloud.js';
 import type { StringKey } from './strings.js';
 
 export const ja: Readonly<Partial<Record<StringKey, string>>> = {
-  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace,
+  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...studioPanels, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace,
   ...edition.ja,
 };

@@ -26,7 +26,6 @@ export interface DiscoveredSchemaTable {
 export interface EnvContractEntry {
   key: string;
   scope: 'server' | 'public' | 'worker';
-  documented: boolean;
 }
 
 export interface ProjectStackScanResult {
@@ -35,6 +34,9 @@ export interface ProjectStackScanResult {
   tables: readonly DiscoveredSchemaTable[];
   envContract: readonly EnvContractEntry[];
 }
+
+const BUILTIN_ENV_KEYS = new Set(['NODE_ENV', 'MODE', 'DEV', 'PROD', 'SSR', 'BASE_URL', 'TZ', 'CI']);
+const ENV_REF_RE = /(?:process\.env(?:\.([A-Z][A-Z0-9_]{1,63})|\[\s*['"]([A-Z][A-Z0-9_]{1,63})['"]\s*\])|import\.meta\.env\.([A-Z][A-Z0-9_]{1,63}))/g;
 
 export const FRAMEWORK_PROFILES: Record<FrameworkId, DetectedFramework> = {
   nextjs: {
@@ -141,23 +143,22 @@ export function parseDrizzleOrPrismaTables(text: string, filePath: string): Disc
   return tables;
 }
 
-export function parseEnvExampleKeys(text: string): EnvContractEntry[] {
-  const entries: EnvContractEntry[] = [];
+export function extractEnvReferencesFromSource(sources: readonly string[]): EnvContractEntry[] {
   const seen = new Set<string>();
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line === '' || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim();
-    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || seen.has(key)) continue;
-    seen.add(key);
-    const scope: EnvContractEntry['scope'] = key.startsWith('NEXT_PUBLIC_') || key.startsWith('VITE_')
-      ? 'public'
-      : key.includes('WEBHOOK') || key.includes('QUEUE')
-        ? 'worker'
-        : 'server';
-    entries.push({ key, scope, documented: true });
+  const entries: EnvContractEntry[] = [];
+  for (const src of sources) {
+    for (const match of src.matchAll(ENV_REF_RE)) {
+      const key = match[1] ?? match[2] ?? match[3];
+      if (!key || BUILTIN_ENV_KEYS.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      const scope: EnvContractEntry['scope'] =
+        key.startsWith('NEXT_PUBLIC_') || key.startsWith('VITE_') || key.startsWith('PUBLIC_')
+          ? 'public'
+          : key.includes('WEBHOOK') || key.includes('QUEUE')
+            ? 'worker'
+            : 'server';
+      entries.push({ key, scope });
+    }
   }
   return entries;
 }
@@ -174,6 +175,7 @@ export async function scanProjectStack(
   const pkgText = pkgRead && pkgRead.ok ? pkgRead.text : null;
   const framework = detectFrameworkFromFilesAndPkg(listed.files, pkgText);
 
+  const inspectedSources: string[] = [];
   const endpoints: DiscoveredApiEndpoint[] = [];
   const routeFiles = listed.files.filter((f) => /(?:^|\/)app\/api\/.+\/route\.(?:ts|js|tsx)$/.test(f)).slice(0, 12);
   for (const rf of routeFiles) {
@@ -181,6 +183,7 @@ export async function scanProjectStack(
     const urlPath = routeUrlFromAppRouteFile(rf);
     const methods: ('GET' | 'POST' | 'PATCH' | 'DELETE')[] = [];
     if (read.ok) {
+      inspectedSources.push(read.text);
       for (const m of ['GET', 'POST', 'PATCH', 'DELETE'] as const) {
         if (new RegExp(`export\\s+(?:async\\s+)?function\\s+${m}\\b`).test(read.text)) {
           methods.push(m);
@@ -201,7 +204,9 @@ export async function scanProjectStack(
   const actionFiles = listed.files.filter((f) => /(?:^|\/)actions\/.+\.(?:ts|tsx)$/.test(f)).slice(0, 8);
   for (const af of actionFiles) {
     const read = await bridge.codeRead({ path: af });
-    if (!read.ok || !read.text.includes('use server')) continue;
+    if (!read.ok) continue;
+    inspectedSources.push(read.text);
+    if (!read.text.includes('use server')) continue;
     for (const fnMatch of read.text.matchAll(/export\s+async\s+function\s+([a-zA-Z0-9_]+)\s*\(/g)) {
       const fnName = fnMatch[1];
       if (!fnName) continue;
@@ -219,14 +224,21 @@ export async function scanProjectStack(
   const schemaFiles = listed.files.filter((f) => /(?:schema\.ts|schema\.prisma)$/.test(f)).slice(0, 6);
   for (const sf of schemaFiles) {
     const read = await bridge.codeRead({ path: sf });
-    if (read.ok) tables.push(...parseDrizzleOrPrismaTables(read.text, sf));
+    if (read.ok) {
+      inspectedSources.push(read.text);
+      tables.push(...parseDrizzleOrPrismaTables(read.text, sf));
+    }
   }
 
-  let envContract: EnvContractEntry[] = [];
-  if (listed.files.includes('.env.example')) {
-    const envRead = await bridge.codeRead({ path: '.env.example' });
-    if (envRead.ok) envContract = parseEnvExampleKeys(envRead.text);
+  const envConfigFiles = listed.files
+    .filter((f) => /(?:^|\/)(?:env|config)\.(?:ts|js|mjs|mts)$/.test(f))
+    .slice(0, 6);
+  for (const cf of envConfigFiles) {
+    const read = await bridge.codeRead({ path: cf });
+    if (read.ok) inspectedSources.push(read.text);
   }
+
+  const envContract = extractEnvReferencesFromSource(inspectedSources);
 
   return { framework, endpoints, tables, envContract };
 }

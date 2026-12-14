@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { Check, Copy, FileCode2, Monitor, RotateCcw, Smartphone, Tablet } from 'lucide-react';
+import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
+import {
+  isValidClassToken,
+  rewriteJsxElementClassNameAtLine,
+  sanitizeClassTokens,
+} from './jsxClassWriter.js';
 import './inspector.css';
 
 type BreakpointId = 'desktop' | 'tablet' | 'phone';
@@ -10,6 +16,7 @@ type LayoutKind = 'stack' | 'grid';
 type Direction = 'row' | 'col';
 type SizeMode = 'fill' | 'fit' | 'fixed' | 'rel';
 type DistributeMode = 'start' | 'center' | 'end' | 'between';
+type SlotKey = `${BreakpointId}:${ElementStateId}`;
 
 interface BoxSides {
   top: number;
@@ -37,6 +44,14 @@ interface StyleSlice {
   fontSize: number;
   fontWeight: '400' | '500' | '600';
 }
+
+interface SelectedSourceTarget {
+  elementId: string;
+  path: string;
+  line: number;
+}
+
+const DEFAULT_SELECTOR_CLASSES = ['hero-stack', 'surface-card'] as const;
 
 const DEFAULT_SLICE: StyleSlice = {
   layout: 'stack',
@@ -70,6 +85,9 @@ const ALIGN_CLASSES = [
   'items-end justify-end',
 ] as const;
 
+const ORDERED_BREAKPOINTS: readonly BreakpointId[] = ['desktop', 'tablet', 'phone'];
+const ORDERED_STATES: readonly ElementStateId[] = ['default', 'hover', 'focus', 'active'];
+
 function sizeClass(axis: 'w' | 'h', mode: SizeMode, px: number): string {
   switch (mode) {
     case 'fill':
@@ -77,7 +95,7 @@ function sizeClass(axis: 'w' | 'h', mode: SizeMode, px: number): string {
     case 'fit':
       return `${axis}-fit`;
     case 'fixed':
-      return `${axis}-[${px}px]`;
+      return `${axis}-[${Math.max(0, Math.round(px))}px]`;
     case 'rel':
       return `${axis}-1/2`;
     default: {
@@ -88,7 +106,10 @@ function sizeClass(axis: 'w' | 'h', mode: SizeMode, px: number): string {
 }
 
 function boxClasses(prefix: string, kind: 'm' | 'p', box: BoxSides): string[] {
-  const { top, right, bottom, left } = box;
+  const top = Math.round(box.top);
+  const right = Math.round(box.right);
+  const bottom = Math.round(box.bottom);
+  const left = Math.round(box.left);
   if (top === 0 && right === 0 && bottom === 0 && left === 0) return [];
   if (top === right && right === bottom && bottom === left) {
     return [`${prefix}${kind}-[${top}px]`];
@@ -101,53 +122,90 @@ function boxClasses(prefix: string, kind: 'm' | 'p', box: BoxSides): string[] {
   return out;
 }
 
-export function applyClassesToJsxSource(source: string, classString: string): string {
-  if (/className="[^"]*"/.test(source)) {
-    return source.replace(/className="[^"]*"/, `className="${classString}"`);
-  }
-  return source.replace(/<([a-zA-Z0-9_]+)(\s|>)/, `<$1 className="${classString}"$2`);
-}
-
-function buildTailwindString(
-  selectorClasses: readonly string[],
-  slice: StyleSlice,
-  bp: BreakpointId,
-  elemState: ElementStateId,
-): string {
-  const prefix = bp === 'tablet' ? 'max-lg:' : bp === 'phone' ? 'max-sm:' : '';
-  const statePrefix =
-    elemState === 'hover'
+function prefixFor(bp: BreakpointId, st: ElementStateId): string {
+  const bpPart = bp === 'tablet' ? 'max-lg:' : bp === 'phone' ? 'max-sm:' : '';
+  const stPart =
+    st === 'hover'
       ? 'hover:'
-      : elemState === 'focus'
+      : st === 'focus'
         ? 'focus-visible:'
-        : elemState === 'active'
+        : st === 'active'
           ? 'active:'
           : '';
-  const p = `${prefix}${statePrefix}`;
+  return `${bpPart}${stPart}`;
+}
 
-  const parts: string[] = [...selectorClasses];
-  if (slice.layout === 'stack') {
-    parts.push(`${p}flex`, `${p}flex-${slice.direction}`);
-    const alignPair = ALIGN_CLASSES[slice.alignIndex] ?? 'items-center justify-between';
-    if (slice.distribute === 'between') {
-      parts.push(`${p}${alignPair.split(' ')[0]!}`, `${p}justify-between`);
+function safeHex(hex: string): string {
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() : '#18181b';
+}
+
+function tokensForPartialSlice(
+  partial: Partial<StyleSlice>,
+  resolved: StyleSlice,
+  prefix: string,
+  includeAll: boolean,
+): string[] {
+  const out: string[] = [];
+  if (includeAll || partial.layout !== undefined || partial.direction !== undefined || partial.alignIndex !== undefined || partial.distribute !== undefined || partial.gridCols !== undefined) {
+    if (resolved.layout === 'stack') {
+      out.push(`${prefix}flex`, `${prefix}flex-${resolved.direction}`);
+      const alignPair = ALIGN_CLASSES[resolved.alignIndex] ?? 'items-center justify-between';
+      if (resolved.distribute === 'between') {
+        out.push(`${prefix}${alignPair.split(' ')[0]!}`, `${prefix}justify-between`);
+      } else {
+        for (const tok of alignPair.split(' ')) out.push(`${prefix}${tok}`);
+      }
     } else {
-      for (const token of alignPair.split(' ')) parts.push(`${p}${token}`);
+      out.push(`${prefix}grid`, `${prefix}grid-cols-${Math.max(1, Math.min(12, Math.round(resolved.gridCols)))}`);
     }
-  } else {
-    parts.push(`${p}grid`, `${p}grid-cols-${slice.gridCols}`);
   }
+  if (includeAll || partial.gap !== undefined) out.push(`${prefix}gap-[${Math.max(0, Math.round(resolved.gap))}px]`);
+  if (includeAll || partial.padding !== undefined) out.push(...boxClasses(prefix, 'p', resolved.padding));
+  if (includeAll || partial.margin !== undefined) out.push(...boxClasses(prefix, 'm', resolved.margin));
+  if (includeAll || partial.widthMode !== undefined || partial.widthPx !== undefined) {
+    out.push(`${prefix}${sizeClass('w', resolved.widthMode, resolved.widthPx)}`);
+  }
+  if (includeAll || partial.heightMode !== undefined || partial.heightPx !== undefined) {
+    out.push(`${prefix}${sizeClass('h', resolved.heightMode, resolved.heightPx)}`);
+  }
+  if (includeAll || partial.radius !== undefined) {
+    out.push(resolved.radius >= 999 ? `${prefix}rounded-full` : `${prefix}rounded-[${Math.max(0, Math.round(resolved.radius))}px]`);
+  }
+  if (includeAll || partial.fillHex !== undefined) {
+    out.push(`${prefix}bg-[${safeHex(resolved.fillHex)}]`);
+  }
+  if (includeAll || partial.fontSize !== undefined) {
+    out.push(`${prefix}text-[${Math.max(8, Math.round(resolved.fontSize))}px]`);
+  }
+  if (includeAll || partial.fontWeight !== undefined) {
+    out.push(`${prefix}font-[${resolved.fontWeight}]`);
+  }
+  if ((includeAll && resolved.opacity < 100) || (partial.opacity !== undefined && resolved.opacity < 100)) {
+    out.push(`${prefix}opacity-${Math.max(0, Math.min(100, Math.round(resolved.opacity)))}`);
+  }
+  return out;
+}
 
-  parts.push(`${p}gap-[${slice.gap}px]`);
-  parts.push(...boxClasses(p, 'p', slice.padding));
-  parts.push(...boxClasses(p, 'm', slice.margin));
-  parts.push(`${p}${sizeClass('w', slice.widthMode, slice.widthPx)}`);
-  parts.push(`${p}${sizeClass('h', slice.heightMode, slice.heightPx)}`);
-  parts.push(slice.radius >= 999 ? `${p}rounded-full` : `${p}rounded-[${slice.radius}px]`);
-  parts.push(`${p}bg-[${slice.fillHex.toLowerCase()}]`);
-  parts.push(`${p}text-[${slice.fontSize}px]`, `${p}font-[${slice.fontWeight}]`);
-  if (slice.opacity < 100) parts.push(`${p}opacity-${slice.opacity}`);
-  return parts.join(' ');
+export function buildCompleteTailwindTokens(
+  selectorClasses: readonly string[],
+  baseSlice: StyleSlice,
+  overrides: Partial<Record<SlotKey, Partial<StyleSlice>>>,
+): string[] {
+  const tokens: string[] = [...sanitizeClassTokens(selectorClasses)];
+  tokens.push(...tokensForPartialSlice(baseSlice, baseSlice, '', true));
+
+  for (const bp of ORDERED_BREAKPOINTS) {
+    for (const st of ORDERED_STATES) {
+      if (bp === 'desktop' && st === 'default') continue;
+      const key: SlotKey = `${bp}:${st}`;
+      const patch = overrides[key];
+      if (!patch || Object.keys(patch).length === 0) continue;
+      const bpBase = bp === 'desktop' ? baseSlice : { ...baseSlice, ...overrides[`${bp}:default`] };
+      const resolved: StyleSlice = { ...bpBase, ...patch };
+      tokens.push(...tokensForPartialSlice(patch, resolved, prefixFor(bp, st), false));
+    }
+  }
+  return sanitizeClassTokens(tokens);
 }
 
 function springCurvePath(stiffness: number, damping: number): string {
@@ -155,9 +213,9 @@ function springCurvePath(stiffness: number, damping: number): string {
   const zeta = damping / (2 * Math.sqrt(stiffness));
   const points: string[] = [];
   for (let i = 0; i <= 48; i++) {
-    const t = (i / 48) * 1.1;
-    const envelope = Math.exp(-zeta * omega * t * 3.2);
-    const osc = Math.cos(omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta)) * t * 3.2);
+    const step = (i / 48) * 1.1;
+    const envelope = Math.exp(-zeta * omega * step * 3.2);
+    const osc = Math.cos(omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta)) * step * 3.2);
     const yVal = 1 - envelope * osc;
     const x = 6 + (i / 48) * 228;
     const y = 36 - yVal * 24;
@@ -167,41 +225,62 @@ function springCurvePath(stiffness: number, damping: number): string {
 }
 
 export interface DesignInspectorProps {
+  selectionId?: string | undefined;
   selectedLabel?: string | undefined;
-  selectedSource?: string | undefined;
+  selectedMapping?: SelectedSourceTarget | undefined;
   selectedClasses?: readonly string[] | undefined;
 }
 
 export function DesignInspector({
+  selectionId,
   selectedLabel,
-  selectedSource,
+  selectedMapping,
   selectedClasses,
 }: DesignInspectorProps): React.JSX.Element {
+  const effectiveSelectionKey = selectionId ?? selectedMapping?.elementId ?? '__default__';
+  const [trackedSelectionKey, setTrackedSelectionKey] = useState(effectiveSelectionKey);
+  const [selectorClasses, setSelectorClasses] = useState<readonly string[]>(() =>
+    selectedClasses !== undefined ? sanitizeClassTokens(selectedClasses) : [...DEFAULT_SELECTOR_CLASSES],
+  );
+  const [classDraft, setClassDraft] = useState('');
   const [bp, setBp] = useState<BreakpointId>('desktop');
   const [elemState, setElemState] = useState<ElementStateId>('default');
-  const [customClasses, setCustomClasses] = useState<readonly string[]>(['hero-stack', 'surface-card']);
-  const [classDraft, setClassDraft] = useState('');
   const [baseSlice, setBaseSlice] = useState<StyleSlice>(DEFAULT_SLICE);
-  const [overrides, setOverrides] = useState<Partial<Record<BreakpointId, Partial<StyleSlice>>>>({});
+  const [overrides, setOverrides] = useState<Partial<Record<SlotKey, Partial<StyleSlice>>>>({});
   const [stiffness, setStiffness] = useState(420);
   const [damping, setDamping] = useState(30);
   const [copied, setCopied] = useState(false);
-  const [appliedFile, setAppliedFile] = useState<string | null>(null);
+  const [writeOutcome, setWriteOutcome] = useState<'idle' | 'saved' | 'failed'>('idle');
 
-  const activeSelectorClasses = selectedClasses && selectedClasses.length > 0 ? selectedClasses : customClasses;
-  const targetFile = selectedSource ?? 'src/components/HeroSection.tsx';
+  if (trackedSelectionKey !== effectiveSelectionKey) {
+    setTrackedSelectionKey(effectiveSelectionKey);
+    setSelectorClasses(
+      selectedClasses !== undefined ? sanitizeClassTokens(selectedClasses) : [...DEFAULT_SELECTOR_CLASSES],
+    );
+    setClassDraft('');
+  }
 
-  const bpOverride = bp === 'desktop' ? undefined : overrides[bp];
-  const current: StyleSlice = { ...baseSlice, ...bpOverride };
-  const hasOverride = bp !== 'desktop' && bpOverride !== undefined && Object.keys(bpOverride).length > 0;
+  const slotKey: SlotKey = `${bp}:${elemState}`;
+  const isBaseSlot = bp === 'desktop' && elemState === 'default';
+  const bpBaseSlice: StyleSlice =
+    bp === 'desktop' ? baseSlice : { ...baseSlice, ...overrides[`${bp}:default`] };
+  const slotOverride = isBaseSlot ? undefined : overrides[slotKey];
+  const current: StyleSlice = isBaseSlot ? baseSlice : { ...bpBaseSlice, ...slotOverride };
+  const hasSlotOverride = !isBaseSlot && slotOverride !== undefined && Object.keys(slotOverride).length > 0;
+
+  const hasBpAnyOverride = (checkBp: 'tablet' | 'phone'): boolean =>
+    ORDERED_STATES.some((st) => {
+      const entry = overrides[`${checkBp}:${st}`];
+      return entry !== undefined && Object.keys(entry).length > 0;
+    });
 
   const update = <K extends keyof StyleSlice>(key: K, value: StyleSlice[K]): void => {
-    if (bp === 'desktop') {
+    if (isBaseSlot) {
       setBaseSlice((prev) => ({ ...prev, [key]: value }));
     } else {
       setOverrides((prev) => ({
         ...prev,
-        [bp]: { ...prev[bp], [key]: value },
+        [slotKey]: { ...prev[slotKey], [key]: value },
       }));
     }
   };
@@ -214,25 +293,26 @@ export function DesignInspector({
 
   const addSelectorClass = (): void => {
     const trimmed = classDraft.trim().replace(/^\./, '');
-    if (trimmed === '' || activeSelectorClasses.includes(trimmed)) return;
-    setCustomClasses([...activeSelectorClasses, trimmed]);
+    if (!isValidClassToken(trimmed) || selectorClasses.includes(trimmed)) return;
+    setSelectorClasses([...selectorClasses, trimmed]);
     setClassDraft('');
   };
 
   const removeSelectorClass = (cls: string): void => {
-    setCustomClasses(activeSelectorClasses.filter((item) => item !== cls));
+    setSelectorClasses(selectorClasses.filter((item) => item !== cls));
   };
 
-  const resetBpOverrides = (): void => {
-    if (bp === 'desktop') return;
+  const resetActiveOverrides = (): void => {
+    if (isBaseSlot) return;
     setOverrides((prev) => {
       const next = { ...prev };
-      delete next[bp];
+      delete next[slotKey];
       return next;
     });
   };
 
-  const tailwindClasses = buildTailwindString(activeSelectorClasses, current, bp, elemState);
+  const compiledTokens = buildCompleteTailwindTokens(selectorClasses, baseSlice, overrides);
+  const tailwindClasses = compiledTokens.join(' ');
 
   const copyClasses = (): void => {
     void navigator.clipboard?.writeText(tailwindClasses);
@@ -241,50 +321,65 @@ export function DesignInspector({
   };
 
   const applyToSourceFile = (): void => {
-    const cleanPath = targetFile.split(':')[0]!;
+    if (selectedMapping === undefined) return;
+    const { path: targetPath, line: targetLine } = selectedMapping;
     studio()
-      .codeRead({ path: cleanPath })
+      .codeRead({ path: targetPath })
       .then((read) => {
-        if (!read.ok) return;
-        const updated = applyClassesToJsxSource(read.text, tailwindClasses);
-        return studio().codeWrite({ path: cleanPath, text: updated, expected: read.snapshot });
+        if (!read.ok) {
+          setWriteOutcome('failed');
+          setTimeout(() => setWriteOutcome('idle'), 1600);
+          return;
+        }
+        const updated = rewriteJsxElementClassNameAtLine(read.text, targetLine, compiledTokens);
+        if (updated === null) {
+          setWriteOutcome('failed');
+          setTimeout(() => setWriteOutcome('idle'), 1600);
+          return;
+        }
+        return studio().codeWrite({ path: targetPath, text: updated, expected: read.snapshot });
       })
       .then((written) => {
-        if (written && written.ok) {
-          setAppliedFile(cleanPath.split('/').pop() ?? cleanPath);
-          setTimeout(() => setAppliedFile(null), 1600);
-        }
+        if (written === undefined) return;
+        setWriteOutcome(written.ok ? 'saved' : 'failed');
+        setTimeout(() => setWriteOutcome('idle'), 1600);
       })
       .catch(ignoreRefusal('inspector', 'apply classes'));
   };
+
+  const sourceDisplay =
+    selectedMapping !== undefined
+      ? t('studioPanels.insp.selectorSuffix', {
+          target: `${selectedMapping.path}:${String(selectedMapping.line)}`,
+        })
+      : t('studioPanels.insp.unmappedSource');
 
   return (
     <div className="vc-insp-root" data-testid="design-inspector">
       <div className="vc-insp-target">
         <div className="vc-insp-target-top">
           <span className="vc-insp-node-tag">{selectedLabel ?? '<HeroSection />'}</span>
-          {hasOverride && (
+          {hasSlotOverride && (
             <button
               type="button"
               className="vc-insp-chip"
-              title="Reset breakpoint overrides"
-              onClick={resetBpOverrides}
+              title={t('studioPanels.insp.resetOverrides')}
+              onClick={resetActiveOverrides}
             >
               <RotateCcw size={10} />
-              <span>Reset</span>
+              <span>{t('studioPanels.insp.reset')}</span>
             </button>
           )}
         </div>
-        <span className="vc-insp-file-loc">{`${targetFile} · Selector`}</span>
+        <span className="vc-insp-file-loc">{sourceDisplay}</span>
 
-        {/* Webflow Style Selector & Combo-Class Bar */}
         <div className="vc-insp-selector-box" data-testid="insp-selector-bar">
-          {activeSelectorClasses.map((cls) => (
+          {selectorClasses.map((cls) => (
             <span key={cls} className="vc-insp-class-pill">
               <span>{`.${cls}`}</span>
               <button
                 type="button"
-                aria-label={`Remove ${cls}`}
+                aria-label={t('studioPanels.insp.removeClassAria', { name: cls })}
                 className="vc-insp-class-remove"
                 onClick={() => removeSelectorClass(cls)}
               >
@@ -294,8 +389,8 @@ export function DesignInspector({
           ))}
           <input
             type="text"
-            aria-label="Add combo class"
-            placeholder="+ class"
+            aria-label={t('studioPanels.insp.addClassAria')}
+            placeholder={t('studioPanels.insp.addClassPlaceholder')}
             className="vc-insp-class-input"
             data-testid="insp-add-class-input"
             value={classDraft}
@@ -309,7 +404,7 @@ export function DesignInspector({
           />
         </div>
 
-        <div className="vc-insp-strip" aria-label="Responsive breakpoints">
+        <div className="vc-insp-strip" aria-label={t('studioPanels.insp.breakpointsAria')}>
           <button
             type="button"
             className="vc-insp-chip"
@@ -329,7 +424,7 @@ export function DesignInspector({
           >
             <Tablet size={11} />
             <span>810</span>
-            {overrides.tablet && <span className="vc-insp-override-dot" />}
+            {hasBpAnyOverride('tablet') && <span className="vc-insp-override-dot" />}
           </button>
           <button
             type="button"
@@ -340,12 +435,12 @@ export function DesignInspector({
           >
             <Smartphone size={11} />
             <span>390</span>
-            {overrides.phone && <span className="vc-insp-override-dot" />}
+            {hasBpAnyOverride('phone') && <span className="vc-insp-override-dot" />}
           </button>
         </div>
 
-        <div className="vc-insp-strip-4" aria-label="Interactive element state">
-          {(['default', 'hover', 'focus', 'active'] as const).map((st) => (
+        <div className="vc-insp-strip-4" aria-label={t('studioPanels.insp.statesAria')}>
+          {ORDERED_STATES.map((st) => (
             <button
               key={st}
               type="button"
@@ -354,17 +449,16 @@ export function DesignInspector({
               data-testid={`insp-state-${st}`}
               onClick={() => setElemState(st)}
             >
-              {st === 'default' ? 'Base' : `:${st}`}
+              {st === 'default' ? t('studioPanels.insp.stateBase') : `:${st}`}
             </button>
           ))}
         </div>
       </div>
 
       <div className="vc-insp-scroll">
-        {/* Framer Layout: Stacks & Grids */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
-            <span>Layout</span>
+            <span>{t('studioPanels.insp.layout')}</span>
             <div style={{ display: 'flex', gap: 4 }}>
               <button
                 type="button"
@@ -372,7 +466,7 @@ export function DesignInspector({
                 data-active={current.layout === 'stack'}
                 onClick={() => update('layout', 'stack')}
               >
-                Stack
+                {t('studioPanels.insp.stack')}
               </button>
               <button
                 type="button"
@@ -380,7 +474,7 @@ export function DesignInspector({
                 data-active={current.layout === 'grid'}
                 onClick={() => update('layout', 'grid')}
               >
-                Grid
+                {t('studioPanels.insp.grid')}
               </button>
             </div>
           </div>
@@ -388,7 +482,7 @@ export function DesignInspector({
           {current.layout === 'stack' ? (
             <>
               <div className="vc-insp-grid-row">
-                <span className="vc-insp-label">Direction</span>
+                <span className="vc-insp-label">{t('studioPanels.insp.direction')}</span>
                 <div className="vc-insp-strip" style={{ gridTemplateColumns: '1fr 1fr' }}>
                   <button
                     type="button"
@@ -396,7 +490,7 @@ export function DesignInspector({
                     data-active={current.direction === 'row'}
                     onClick={() => update('direction', 'row')}
                   >
-                    Horizontal
+                    {t('studioPanels.insp.horizontal')}
                   </button>
                   <button
                     type="button"
@@ -404,20 +498,20 @@ export function DesignInspector({
                     data-active={current.direction === 'col'}
                     onClick={() => update('direction', 'col')}
                   >
-                    Vertical
+                    {t('studioPanels.insp.vertical')}
                   </button>
                 </div>
               </div>
 
               <div className="vc-insp-grid-row">
-                <span className="vc-insp-label">Align</span>
+                <span className="vc-insp-label">{t('studioPanels.insp.align')}</span>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div className="vc-insp-align-pad" aria-label="Alignment matrix">
+                  <div className="vc-insp-align-pad" aria-label={t('studioPanels.insp.alignMatrixAria')}>
                     {Array.from({ length: 9 }, (_, idx) => (
                       <button
                         key={idx}
                         type="button"
-                        aria-label={`Align cell ${idx + 1}`}
+                        aria-label={t('studioPanels.insp.alignCellAria', { index: idx + 1 })}
                         className="vc-insp-align-cell"
                         data-active={current.alignIndex === idx}
                         onClick={() => update('alignIndex', idx)}
@@ -425,27 +519,27 @@ export function DesignInspector({
                     ))}
                   </div>
                   <select
-                    aria-label="Distribute"
+                    aria-label={t('studioPanels.insp.distributeAria')}
                     className="vc-insp-sel"
                     value={current.distribute}
                     onChange={(e) => update('distribute', e.target.value as DistributeMode)}
                   >
-                    <option value="start">Start</option>
-                    <option value="center">Center</option>
-                    <option value="end">End</option>
-                    <option value="between">Space Between</option>
+                    <option value="start">{t('studioPanels.insp.distStart')}</option>
+                    <option value="center">{t('studioPanels.insp.distCenter')}</option>
+                    <option value="end">{t('studioPanels.insp.distEnd')}</option>
+                    <option value="between">{t('studioPanels.insp.distBetween')}</option>
                   </select>
                 </div>
               </div>
             </>
           ) : (
             <div className="vc-insp-grid-row">
-              <span className="vc-insp-label">Columns</span>
+              <span className="vc-insp-label">{t('studioPanels.insp.columns')}</span>
               <input
                 type="number"
                 min={1}
                 max={12}
-                aria-label="Grid columns"
+                aria-label={t('studioPanels.insp.columns')}
                 className="vc-insp-num"
                 value={current.gridCols}
                 onChange={(e) => update('gridCols', Math.max(1, Number(e.target.value) || 1))}
@@ -454,12 +548,12 @@ export function DesignInspector({
           )}
 
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Gap</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.gap')}</span>
             <input
               type="number"
               min={0}
               max={128}
-              aria-label="Gap px"
+              aria-label={t('studioPanels.insp.gap')}
               className="vc-insp-num"
               value={current.gap}
               onChange={(e) => update('gap', Math.max(0, Number(e.target.value) || 0))}
@@ -467,17 +561,16 @@ export function DesignInspector({
           </div>
         </div>
 
-        {/* Webflow Concentric Margin & Padding Box Model */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
-            <span>Spacing (Box Model)</span>
+            <span>{t('studioPanels.insp.spacingBoxModel')}</span>
             <span className="vc-insp-file-loc">px</span>
           </div>
           <div className="vc-boxmodel-margin" data-testid="insp-box-model">
-            <span className="vc-boxmodel-tag">Margin</span>
+            <span className="vc-boxmodel-tag">{t('studioPanels.insp.margin')}</span>
             <input
               type="number"
-              aria-label="Margin top"
+              aria-label={t('studioPanels.insp.marginTopAria')}
               className="vc-boxmodel-val"
               style={{ gridRow: 1, gridColumn: 2 }}
               value={current.margin.top}
@@ -485,17 +578,17 @@ export function DesignInspector({
             />
             <input
               type="number"
-              aria-label="Margin left"
+              aria-label={t('studioPanels.insp.marginLeftAria')}
               className="vc-boxmodel-val"
               style={{ gridRow: 2, gridColumn: 1 }}
               value={current.margin.left}
               onChange={(e) => updateBoxSide('margin', 'left', e.target.value)}
             />
             <div className="vc-boxmodel-padding">
-              <span className="vc-boxmodel-tag">Padding</span>
+              <span className="vc-boxmodel-tag">{t('studioPanels.insp.padding')}</span>
               <input
                 type="number"
-                aria-label="Padding top"
+                aria-label={t('studioPanels.insp.paddingTopAria')}
                 className="vc-boxmodel-val"
                 style={{ gridRow: 1, gridColumn: 2 }}
                 value={current.padding.top}
@@ -503,7 +596,7 @@ export function DesignInspector({
               />
               <input
                 type="number"
-                aria-label="Padding left"
+                aria-label={t('studioPanels.insp.paddingLeftAria')}
                 className="vc-boxmodel-val"
                 style={{ gridRow: 2, gridColumn: 1 }}
                 value={current.padding.left}
@@ -514,7 +607,7 @@ export function DesignInspector({
               </div>
               <input
                 type="number"
-                aria-label="Padding right"
+                aria-label={t('studioPanels.insp.paddingRightAria')}
                 className="vc-boxmodel-val"
                 style={{ gridRow: 2, gridColumn: 3 }}
                 value={current.padding.right}
@@ -522,7 +615,7 @@ export function DesignInspector({
               />
               <input
                 type="number"
-                aria-label="Padding bottom"
+                aria-label={t('studioPanels.insp.paddingBottomAria')}
                 className="vc-boxmodel-val"
                 style={{ gridRow: 3, gridColumn: 2 }}
                 value={current.padding.bottom}
@@ -531,7 +624,7 @@ export function DesignInspector({
             </div>
             <input
               type="number"
-              aria-label="Margin right"
+              aria-label={t('studioPanels.insp.marginRightAria')}
               className="vc-boxmodel-val"
               style={{ gridRow: 2, gridColumn: 3 }}
               value={current.margin.right}
@@ -539,7 +632,7 @@ export function DesignInspector({
             />
             <input
               type="number"
-              aria-label="Margin bottom"
+              aria-label={t('studioPanels.insp.marginBottomAria')}
               className="vc-boxmodel-val"
               style={{ gridRow: 3, gridColumn: 2 }}
               value={current.margin.bottom}
@@ -548,80 +641,78 @@ export function DesignInspector({
           </div>
         </div>
 
-        {/* Framer Size: Fill / Fit / Fixed / Rel */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
-            <span>Size</span>
+            <span>{t('studioPanels.insp.size')}</span>
           </div>
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Width</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.width')}</span>
             <div className="vc-insp-input-pair">
               <input
                 type="number"
-                aria-label="Width value"
+                aria-label={t('studioPanels.insp.widthValueAria')}
                 className="vc-insp-num"
                 disabled={current.widthMode !== 'fixed'}
                 value={current.widthPx}
                 onChange={(e) => update('widthPx', Math.max(0, Number(e.target.value) || 0))}
               />
               <select
-                aria-label="Width mode"
+                aria-label={t('studioPanels.insp.widthModeAria')}
                 className="vc-insp-sel"
                 value={current.widthMode}
                 onChange={(e) => update('widthMode', e.target.value as SizeMode)}
               >
-                <option value="fill">Fill</option>
-                <option value="fit">Fit</option>
-                <option value="fixed">Fixed</option>
-                <option value="rel">Rel</option>
+                <option value="fill">{t('studioPanels.insp.modeFill')}</option>
+                <option value="fit">{t('studioPanels.insp.modeFit')}</option>
+                <option value="fixed">{t('studioPanels.insp.modeFixed')}</option>
+                <option value="rel">{t('studioPanels.insp.modeRel')}</option>
               </select>
             </div>
           </div>
 
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Height</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.height')}</span>
             <div className="vc-insp-input-pair">
               <input
                 type="number"
-                aria-label="Height value"
+                aria-label={t('studioPanels.insp.heightValueAria')}
                 className="vc-insp-num"
                 disabled={current.heightMode !== 'fixed'}
                 value={current.heightPx}
                 onChange={(e) => update('heightPx', Math.max(0, Number(e.target.value) || 0))}
               />
               <select
-                aria-label="Height mode"
+                aria-label={t('studioPanels.insp.heightModeAria')}
                 className="vc-insp-sel"
                 value={current.heightMode}
                 onChange={(e) => update('heightMode', e.target.value as SizeMode)}
               >
-                <option value="fill">Fill</option>
-                <option value="fit">Fit</option>
-                <option value="fixed">Fixed</option>
-                <option value="rel">Rel</option>
+                <option value="fill">{t('studioPanels.insp.modeFill')}</option>
+                <option value="fit">{t('studioPanels.insp.modeFit')}</option>
+                <option value="fixed">{t('studioPanels.insp.modeFixed')}</option>
+                <option value="rel">{t('studioPanels.insp.modeRel')}</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Styles & Typography */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
-            <span>Styles & Type</span>
+            <span>{t('studioPanels.insp.stylesAndType')}</span>
           </div>
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Fill</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.fill')}</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input
                 type="color"
-                aria-label="Fill color"
+                aria-label={t('studioPanels.insp.fillColorAria')}
                 style={{ width: 22, height: 22, padding: 0, border: 0, background: 'transparent', cursor: 'pointer' }}
-                value={current.fillHex}
+                value={/^#[0-9a-fA-F]{6}$/.test(current.fillHex) ? current.fillHex : '#18181b'}
                 onChange={(e) => update('fillHex', e.target.value.toUpperCase())}
               />
               <input
                 type="text"
-                aria-label="Fill hex"
+                aria-label={t('studioPanels.insp.fillHexAria')}
                 className="vc-insp-num"
                 value={current.fillHex}
                 onChange={(e) => update('fillHex', e.target.value)}
@@ -630,7 +721,7 @@ export function DesignInspector({
           </div>
 
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Radius</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.radius')}</span>
             <div className="vc-insp-strip-4">
               {([0, 6, 12, 999] as const).map((r) => (
                 <button
@@ -640,64 +731,67 @@ export function DesignInspector({
                   data-active={current.radius === r}
                   onClick={() => update('radius', r)}
                 >
-                  {r === 999 ? 'Full' : `${r}px`}
+                  {r === 999 ? t('studioPanels.insp.radiusFull') : `${r}px`}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Type</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.type')}</span>
             <div className="vc-insp-input-pair">
               <input
                 type="number"
                 min={10}
                 max={96}
-                aria-label="Font size"
+                aria-label={t('studioPanels.insp.fontSizeAria')}
                 className="vc-insp-num"
                 value={current.fontSize}
                 onChange={(e) => update('fontSize', Math.max(10, Number(e.target.value) || 14))}
               />
               <select
-                aria-label="Font weight"
+                aria-label={t('studioPanels.insp.fontWeightAria')}
                 className="vc-insp-sel"
                 value={current.fontWeight}
                 onChange={(e) => update('fontWeight', e.target.value as '400' | '500' | '600')}
               >
-                <option value="400">Reg</option>
-                <option value="500">Med</option>
-                <option value="600">Semi</option>
+                <option value="400">{t('studioPanels.insp.weightReg')}</option>
+                <option value="500">{t('studioPanels.insp.weightMed')}</option>
+                <option value="600">{t('studioPanels.insp.weightSemi')}</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Framer Interactions / Spring Physics */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
-            <span>Spring Transition</span>
-            <span className="vc-insp-file-loc">{`Stiff ${stiffness} · Damp ${damping}`}</span>
+            <span>{t('studioPanels.insp.springTransition')}</span>
+            <span className="vc-insp-file-loc">
+              {t('studioPanels.insp.springReadout', { stiffness, damping })}
+            </span>
           </div>
-          <svg className="vc-insp-spring-svg" viewBox="0 0 240 44" aria-label="Spring response curve">
+          <svg className="vc-insp-spring-svg" viewBox="0 0 240 44" aria-label={t('studioPanels.insp.springCurveAria')}>
             <line x1="6" y1="12" x2="234" y2="12" stroke="#27272e" strokeDasharray="2 2" strokeWidth="1" />
             <path d={springCurvePath(stiffness, damping)} fill="none" stroke="#0099ff" strokeWidth="1.5" />
           </svg>
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Stiffness</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.stiffness')}</span>
             <input
               type="range"
               min={120}
               max={800}
+              aria-label={t('studioPanels.insp.stiffness')}
               value={stiffness}
               onChange={(e) => setStiffness(Number(e.target.value))}
             />
           </div>
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Damping</span>
+            <span className="vc-insp-label">{t('studioPanels.insp.damping')}</span>
             <input
               type="range"
               min={8}
               max={60}
+              aria-label={t('studioPanels.insp.damping')}
               value={damping}
               onChange={(e) => setDamping(Number(e.target.value))}
             />
@@ -707,20 +801,28 @@ export function DesignInspector({
 
       <div className="vc-insp-footer">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <span className="vc-insp-label">0-Token JSX Writeback</span>
+          <span className="vc-insp-label">{t('studioPanels.insp.writebackLabel')}</span>
           <div style={{ display: 'flex', gap: 4 }}>
             <button type="button" className="vc-insp-chip" onClick={copyClasses} data-testid="insp-copy-classes">
               {copied ? <Check size={10} /> : <Copy size={10} />}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
+              <span>{copied ? t('studioPanels.insp.copied') : t('studioPanels.insp.copy')}</span>
             </button>
             <button
               type="button"
               className="vc-insp-primary-btn"
+              disabled={selectedMapping === undefined}
+              style={selectedMapping === undefined ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
               onClick={applyToSourceFile}
               data-testid="insp-apply-source"
             >
-              {appliedFile ? <Check size={10} /> : <FileCode2 size={10} />}
-              <span>{appliedFile ? 'Saved' : 'Apply JSX'}</span>
+              {writeOutcome === 'saved' ? <Check size={10} /> : <FileCode2 size={10} />}
+              <span>
+                {writeOutcome === 'saved'
+                  ? t('studioPanels.insp.saved')
+                  : writeOutcome === 'failed'
+                    ? t('studioPanels.insp.writeFailed')
+                    : t('studioPanels.insp.applyJsx')}
+              </span>
             </button>
           </div>
         </div>

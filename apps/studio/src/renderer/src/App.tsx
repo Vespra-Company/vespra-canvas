@@ -79,13 +79,16 @@ export function App({
   const [rightTab, setRightTab] = useState<RightDockTab>('design');
 
   const selectedElement = useCanvasStore((state) => state.elementSelections[0]);
+  const selectedId = selectedElement?.evidence.id;
   const selectedTag = selectedElement ? `<${selectedElement.evidence.tag.toLowerCase()} />` : undefined;
   const selectedClasses = selectedElement?.evidence.classes;
-  const selectedSource = useCanvasStore((state) => {
+  const serverEntries = useCanvasStore((state) => state.serverEntries);
+  const copiedEnvCount = useWorkspaceStore((state) => state.workspace?.copiedEnvFiles.length ?? 0);
+  const selectedMapping = useCanvasStore((state) => {
     const first = state.elementSelections[0];
     if (!first) return undefined;
     const mapped = state.elementMappings[first.evidence.id];
-    return mapped ? `${mapped.path}:${String(mapped.line)}` : undefined;
+    return mapped ? { elementId: first.evidence.id, path: mapped.path, line: mapped.line } : undefined;
   });
 
   const chromeHidden = useCanvasStore(isChromeHidden);
@@ -244,7 +247,7 @@ export function App({
               ) : leftPanelView === 'components' ? (
                 <DesignSystemSurface />
               ) : leftPanelView === 'stack' ? (
-                <StackBackendSurface />
+                <StackBackendSurface serverEntries={serverEntries} copiedEnvCount={copiedEnvCount} />
               ) : (
                 <SidebarSurface />
               )}
@@ -279,7 +282,7 @@ export function App({
           <RegionErrorBoundary region="chat">
             <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, borderLeft: HAIRLINE }}>
               <div className="vc-insp-dock-bar" data-testid="right-dock-switcher">
-                <div className="vc-insp-dock-seg" role="tablist" aria-label="Right studio dock">
+                <div className="vc-insp-dock-seg" role="tablist" aria-label={t('studioPanels.dock.aria')}>
                   <button
                     type="button"
                     role="tab"
@@ -290,7 +293,7 @@ export function App({
                     onClick={() => setRightTab('design')}
                   >
                     <SlidersHorizontal size={12} />
-                    <span>Design</span>
+                    <span>{t('studioPanels.dock.design')}</span>
                   </button>
                   <button
                     type="button"
@@ -302,7 +305,7 @@ export function App({
                     onClick={() => setRightTab('agent')}
                   >
                     <Sparkles size={12} />
-                    <span>Agent</span>
+                    <span>{t('studioPanels.dock.agent')}</span>
                   </button>
                 </div>
               </div>
@@ -318,8 +321,9 @@ export function App({
                   }}
                 >
                   <DesignInspectorSurface
+                    selectionId={selectedId}
                     selectedLabel={selectedTag}
-                    selectedSource={selectedSource}
+                    selectedMapping={selectedMapping}
                     selectedClasses={selectedClasses}
                   />
                 </div>
