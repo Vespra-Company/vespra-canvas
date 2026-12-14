@@ -79,6 +79,8 @@ import { onFrameReloadRequest } from './reloadRequests.js';
 import { useServerStore } from '../../server/store.js';
 import { useStartUnderWay } from '../../server/useStartUnderWay.js';
 import { studio } from '../../bridge.js';
+import { attachFrameGuest, postToFrameGuest } from '../../preview/guests.js';
+import { forcedPseudo, PREVIEW_WIDTH, usePreviewStore } from '../../preview/store.js';
 import '../canvas.css';
 import './frame.css';
 
@@ -108,6 +110,21 @@ export function FrameNode({
   const isWebRuntime =
     typeof document !== 'undefined' && document.documentElement.dataset.studioRuntime === 'web';
   const isHovered = useCanvasStore((state) => state.hoveredNodeId === id);
+  const isInspectorFrame = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    return first !== undefined && !first.stale && !first.evidence.stale && first.frameNodeId === id;
+  });
+  const previewWidth = usePreviewStore((state) => (isWebRuntime && isInspectorFrame ? PREVIEW_WIDTH[state.breakpoint] : null));
+  const forcedState = usePreviewStore((state) => (isInspectorFrame ? forcedPseudo(state.elementState) : null));
+  const detachGuest = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    detachGuest.current?.();
+    detachGuest.current = null;
+    usePreviewStore.getState().setFrameComponents(id, null);
+  }, [id]);
+  useEffect(() => {
+    if (isWebRuntime) postToFrameGuest(id, { type: 'vespra-lab-force-state', state: forcedState });
+  }, [isWebRuntime, id, forcedState]);
   const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
   // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
   const [isAddressEditing, setIsAddressEditing] = useState(false);
@@ -361,9 +378,9 @@ export function FrameNode({
   const guestPoint = (event: React.PointerEvent | React.MouseEvent) =>
     guestPointFrom(
       { x: event.clientX, y: event.clientY },
-      event.currentTarget.getBoundingClientRect(),
+      (isWebRuntime ? iframeRef.current : null)?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect(),
       getViewport().zoom,
-      readGuestZoom(webviewRef.current),
+      isWebRuntime ? 1 : readGuestZoom(webviewRef.current),
     );
 
   const shielded = useCanvasStore((state) => isFrameShielded(state, id));
@@ -512,7 +529,7 @@ export function FrameNode({
             overflow: 'hidden',
             // `white`, not a token, and only once live: a guest paints transparent where a page sets no background, and white before paint claims a page loaded.
             background:
-              effectiveHealth === 'live' ? 'white' : 'var(--color-background-card)',
+              effectiveHealth === 'live' && previewWidth === null ? 'white' : 'var(--color-background-card)',
           }}
         >
           {serverCover !== undefined ? (
@@ -536,14 +553,22 @@ export function FrameNode({
                 style={{
                   position: 'absolute',
                   inset: 0,
-                  width: '100%',
+                  width: previewWidth ?? '100%',
+                  maxWidth: '100%',
                   height: '100%',
+                  marginInline: 'auto',
                   border: 0,
+                  ...(previewWidth === null ? {} : { boxShadow: '0 0 0 1px var(--color-border)' }),
                   backgroundColor:
                     data.health === 'loading' ? 'transparent' : 'var(--color-background-card)',
                 }}
                 data-testid="frame-iframe"
-                onLoad={() => {
+                data-preview-width={previewWidth ?? undefined}
+                onLoad={(event) => {
+                  const guest = event.currentTarget.contentWindow;
+                  detachGuest.current?.();
+                  detachGuest.current = guest === null ? null : attachFrameGuest(id, guest);
+                  postToFrameGuest(id, { type: 'vespra-lab-force-state', state: forcedState });
                   useCanvasStore.getState().noteFrameLoad(id, {
                     kind: 'did-stop-loading',
                     crashed: false,

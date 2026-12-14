@@ -28,7 +28,8 @@ import {
   type StudioBridge,
 } from '@studio/events';
 import { LAB_EVENTS, LAB_LAST_SEQ } from './transcript.js';
-import { broadcastLabHmr, buildLabFrameUrl } from './framePages.js';
+import { buildLabFrameUrl, labHmrMessage } from './framePages.js';
+import { broadcastToFrameGuests } from '@renderer/preview/guests.js';
 import { useCanvasStore } from '@renderer/canvas/store.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
 
@@ -458,7 +459,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   codeSearch: async () => ({ ok: true as const, names: [], contents: [], truncated: false }),
   codeWrite: async (req) => {
     LAB_FILE_CONTENTS.set(req.path, req.text);
-    broadcastLabHmr(LAB_FILE_CONTENTS);
+    broadcastToFrameGuests(labHmrMessage(LAB_FILE_CONTENTS));
     return { ok: true as const, path: req.path, snapshot: labSnapshotFor(req.text) };
   },
   codeIdentify: async () => ({
