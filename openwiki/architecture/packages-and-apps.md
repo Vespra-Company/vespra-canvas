@@ -11,9 +11,9 @@ Bun workspaces (`package.json` `workspaces`: `apps/*`, `packages/*`, `tests/appa
 
 | Path | Package name | Role |
 |---|---|---|
-| `apps/studio` | `@studio/app` | Electron desktop app (main + preload + renderer). Product name Onlook. |
+| `apps/studio` | `@studio/app` | Electron desktop app (main, preload, renderer) and the browser build (`renderer/lab/`, `vite.lab.config.ts`). `productName` is Onlook; the window title is Vespra Canvas. |
 
-Studio entry: Electron main under `apps/studio/src/main/`; renderer under `apps/studio/src/renderer/`; guest Frame script under preload (`preload/guest.ts` per `AGENTS.md`).
+Studio entry: Electron main under `apps/studio/src/main/`; renderer under `apps/studio/src/renderer/`; guest Frame script at `apps/studio/src/preload/guest.ts`; Cloudflare Worker for the browser build under `apps/studio/cloudflare/`.
 
 ## Packages
 

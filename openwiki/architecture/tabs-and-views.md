@@ -21,4 +21,4 @@ A **BaseWindow** contains:
 
 TabHost methods such as `state()`, `activate`, `contentsFor`, and `everyRenderer()` delegate to composed pieces while keeping other main code ignorant of view wiring.
 
-CodeGraph indexes ~45k symbols here; start reading at `createTabHost` in `host.ts` and `compose.ts`.
+Start reading at `createTabHost` in `host.ts`, then `compose.ts`.
