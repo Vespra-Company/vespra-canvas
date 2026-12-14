@@ -22,6 +22,7 @@ import { railItems, type RailItem } from './railItems.js';
 const GLYPH = 20;
 export const RAIL_CONTROL = { height: 'var(--size-element-md)' } as const;
 const ITEM_BOX = { width: 'var(--size-element-lg)', height: 'var(--size-element-md)' } as const;
+const VIEW_HIT = { width: 48, height: 40 } as const;
 
 const VIEW_GLYPH: Record<LeftPanelView, StudioGlyphComponent> = {
   designs: GlyphFiles,
@@ -55,14 +56,14 @@ function isLeftPanelView(value: unknown): value is LeftPanelView {
 function ViewToggle({ item, isActive }: { item: RailItem & { view: LeftPanelView }; isActive: boolean }): React.JSX.Element {
   const Glyph = VIEW_GLYPH[item.view];
   return (
-    <VStack align="center" gap={1} style={{ paddingBlock: 4 }}>
+    <VStack align="center" gap={0.5} style={{ paddingBlock: 2 }}>
       <ToggleButton
         value={item.view}
         label={t(item.label)}
         isIconOnly
         icon={<Glyph mode="raw" size={GLYPH} color="inherit" />}
         data-testid={`rail-view-${item.view}`}
-        style={RAIL_CONTROL}
+        style={VIEW_HIT}
       />
       <span aria-hidden="true" style={{ ...CAPTION, color: isActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}>
         {t(item.caption ?? item.label)}

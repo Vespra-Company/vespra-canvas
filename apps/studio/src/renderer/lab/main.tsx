@@ -21,6 +21,7 @@ import { registerStudioIcons } from '@renderer/icons/registry.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
 import { useSettingsStore } from '@renderer/settings/store.js';
 import { useCanvasStore } from '@renderer/canvas/store.js';
+import { usePreviewStore } from '@renderer/preview/store.js';
 import { LAB_WORKSPACE } from './transcript.js';
 import { trackInputModality } from '@renderer/inputModality.js';
 import { WindowFrame } from '@renderer/topbar/WindowFrame.js';
@@ -120,6 +121,14 @@ useCanvasStore.subscribe((state) => {
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
   if (event.source === null || typeof event.data !== 'object' || event.data === null) return;
   const payload = event.data as Record<string, unknown>;
+  if (payload['type'] === 'vespra-lab-components') {
+    if (typeof payload['frameId'] !== 'string' || !Array.isArray(payload['paths'])) return;
+    usePreviewStore.getState().setFrameComponents(
+      payload['frameId'],
+      payload['paths'].filter((p): p is string => typeof p === 'string'),
+    );
+    return;
+  }
   if (payload['type'] !== 'vespra-lab-select') return;
   const frameId = typeof payload['frameId'] === 'string' ? payload['frameId'] : 'lab-frame-1';
   const id = typeof payload['id'] === 'string' ? payload['id'] : 'el-hero-header';

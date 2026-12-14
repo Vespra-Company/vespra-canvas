@@ -115,5 +115,9 @@
   "studioPanels.insp.copy": "复制",
   "studioPanels.insp.saved": "已保存",
   "studioPanels.insp.writeFailed": "无法写入",
-  "studioPanels.insp.applyJsx": "写入 JSX"
+  "studioPanels.insp.applyJsx": "写入 JSX",
+  "studioPanels.insp.moreClasses": "还有 {count} 个",
+  "studioPanels.insp.showFewerClasses": "收起",
+  "studioPanels.insp.appliesToOne": "应用于 1 个框架",
+  "studioPanels.insp.appliesToMany": "应用于 {count} 个框架"
 }

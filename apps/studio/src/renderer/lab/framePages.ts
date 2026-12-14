@@ -1,4 +1,4 @@
-const HMR_CHANNEL = 'vespra-canvas-hmr';
+import type { FrameGuestMessage } from '@renderer/preview/guests.js';
 
 const blobUrlCache = new Map<string, string>();
 
@@ -7,16 +7,12 @@ function extractClassNameFromJsx(source: string): string {
   return match?.[1] ?? 'hero-stack surface-card flex flex-col gap-4 p-8 rounded-2xl';
 }
 
-export function broadcastLabHmr(files: ReadonlyMap<string, string>): void {
-  if (typeof BroadcastChannel === 'undefined') return;
-  const tokensCss = files.get('src/styles/tokens.css') ?? '';
-  const heroSource = files.get('src/components/HeroSection.tsx') ?? '';
-  const channel = new BroadcastChannel(HMR_CHANNEL);
-  channel.postMessage({
-    tokensCss,
-    heroClasses: extractClassNameFromJsx(heroSource),
-  });
-  channel.close();
+export function labHmrMessage(files: ReadonlyMap<string, string>): Extract<FrameGuestMessage, { type: 'vespra-lab-hmr' }> {
+  return {
+    type: 'vespra-lab-hmr',
+    tokensCss: files.get('src/styles/tokens.css') ?? '',
+    heroClasses: extractClassNameFromJsx(files.get('src/components/HeroSection.tsx') ?? ''),
+  };
 }
 
 function routeVariant(url: string): 'home' | 'pricing' | 'checkout' | 'billing' | 'onboarding' | 'empty' {
@@ -290,7 +286,7 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
     tokens.forEach(function(tok) {
       var rest = tok;
       var media = null;
-      var pseudos = '';
+      var states = [];
       var unsupportedVariant = false;
       while (true) {
         var idx = rest.indexOf(':');
@@ -299,15 +295,15 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
         rest = rest.slice(idx + 1);
         if (variant === 'max-sm') media = '(max-width: 639px)';
         else if (variant === 'max-lg') media = '(max-width: 1023px)';
-        else if (variant === 'hover') pseudos += ':hover';
-        else if (variant === 'focus-visible') pseudos += ':focus-visible';
-        else if (variant === 'active') pseudos += ':active';
+        else if (variant === 'hover' || variant === 'focus-visible' || variant === 'active') states.push(variant);
         else { unsupportedVariant = true; break; }
       }
       if (unsupportedVariant) return;
       var decl = declForUtility(rest);
       if (!decl) return;
-      var rule = '#vc-hero' + pseudos + '{' + decl + '}';
+      var selector = '#vc-hero' + states.map(function(s) { return ':' + s; }).join('');
+      if (states.length === 1) selector += ',#vc-hero[data-vc-force-state="' + states[0] + '"]';
+      var rule = selector + '{' + decl + '}';
       if (media) rule = '@media ' + media + '{' + rule + '}';
       rules.push(rule);
     });
@@ -315,17 +311,11 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
     if (dyn) dyn.textContent = rules.join('\\n');
   }
   applyHeroClasses(${JSON.stringify(heroClasses)});
-  if (typeof BroadcastChannel !== 'undefined') {
-    var ch = new BroadcastChannel(${JSON.stringify(HMR_CHANNEL)});
-    ch.onmessage = function(ev) {
-      if (ev.data && typeof ev.data.tokensCss === 'string') {
-        var t = document.getElementById('vc-tokens');
-        if (t) t.textContent = ev.data.tokensCss;
-      }
-      if (ev.data && typeof ev.data.heroClasses === 'string') {
-        applyHeroClasses(ev.data.heroClasses);
-      }
-    };
+  function forceState(state) {
+    var hero = document.getElementById('vc-hero');
+    if (!hero) return;
+    if (state) hero.setAttribute('data-vc-force-state', state);
+    else hero.removeAttribute('data-vc-force-state');
   }
   var hoveredEl = null;
   function clearHovered() {
@@ -350,6 +340,13 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
   window.addEventListener('message', function(ev) {
     var d = ev.data;
     if (!d || typeof d !== 'object') return;
+    if (d.type === 'vespra-lab-hmr') {
+      var t = document.getElementById('vc-tokens');
+      if (t && typeof d.tokensCss === 'string') t.textContent = d.tokensCss;
+      if (typeof d.heroClasses === 'string') applyHeroClasses(d.heroClasses);
+      return;
+    }
+    if (d.type === 'vespra-lab-force-state') { forceState(typeof d.state === 'string' ? d.state : null); return; }
     if (d.type === 'vespra-lab-hover-clear') { clearHovered(); return; }
     if (d.type === 'vespra-lab-hover-at' && typeof d.x === 'number' && typeof d.y === 'number') {
       var hit = document.elementFromPoint(d.x, d.y);
@@ -370,6 +367,14 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
     var target = ev.target && ev.target.closest ? ev.target.closest('[data-vc-id]') : null;
     sendSelect(target, ev.shiftKey);
   });
+  if (window.parent) {
+    var paths = [];
+    document.querySelectorAll('[data-vc-path]').forEach(function(el) {
+      var p = el.getAttribute('data-vc-path');
+      if (p && paths.indexOf(p) === -1) paths.push(p);
+    });
+    window.parent.postMessage({ type: 'vespra-lab-components', frameId: frameId, paths: paths }, '*');
+  }
 })();
 </script>
 </body>
