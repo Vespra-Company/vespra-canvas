@@ -3,13 +3,6 @@ type: concept
 title: Architecture overview
 description: Onlook is an Electron desktop app where designers edit their own codebase on a canvas with an AI agent.
 tags: [architecture, electron, onlook]
-verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-13T17:54:19.324Z
-sources:
-  - id: openwiki-source-8037e2358a2c4f9b2c722a11
-    resource: repo://AGENTS.md
-generated: { by: "cursor", at: "2026-12-13T17:54:19.324Z" }
 ---
 
 Onlook (**vespra-canvas** / upstream **onlook-dev/onlook**) is a designer-facing Electron app. The user's application runs in **Frames** on an infinite canvas; the **Onlook Agent** performs design work through Project Chat.

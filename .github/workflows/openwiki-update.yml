@@ -1,80 +1,110 @@
 name: OpenWiki Update
 
-# Manual until the OPENAI_API_KEY repository secret exists; add a schedule then.
+# Manual until the OPENAI_API_KEY secret and the OPENWIKI_MODEL_ID variable exist; add a schedule then.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  update:
+  generate:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - name: Check out repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Require configuration
+        env:
+          HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          MODEL_ID: ${{ vars.OPENWIKI_MODEL_ID }}
+        run: |
+          if [ "$HAS_KEY" != "true" ] || [ -z "$MODEL_ID" ]; then
+            echo "::error::Set the OPENAI_API_KEY secret and the OPENWIKI_MODEL_ID repository variable first."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          # Full history so `openwiki code --update` can diff HEAD against the
-          # commit it last documented; a shallow clone hides that commit and the
-          # update runs against an empty change summary.
+          persist-credentials: false
+          # `openwiki code --update` diffs HEAD against the commit it last documented; a shallow clone hides that commit.
           fetch-depth: 0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: "22"
+          node-version: 24
 
       - name: Install OpenWiki
-        # mermaid + jsdom are optional; they add high-fidelity validation of Mermaid diagrams. Remove if your wiki has none.
         run: npm install --global openwiki@0.9.0 mermaid@11.16.0 jsdom@29.1.1
 
       - name: Run OpenWiki
-        id: openwiki
-        continue-on-error: true
         run: openwiki code --update --print
         env:
           OPENWIKI_PROVIDER: openai
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENWIKI_MODEL_ID: "gpt-5.6-terra"
+          OPENWIKI_MODEL_ID: ${{ vars.OPENWIKI_MODEL_ID }}
           DO_NOT_TRACK: "1"
 
-      - name: Remove transient OpenWiki run state
-        if: ${{ !cancelled() }}
-        run: rm -f -- openwiki/.run.json
-
-      - name: List OpenWiki update paths
-        id: paths
-        if: ${{ !cancelled() }}
-        # CLAUDE.md is listed only when present: git add fails on a missing path
-        # and then stages nothing.
+      - name: Collect generated docs
         run: |
-          paths=openwiki,AGENTS.md,.github/workflows/openwiki-update.yml
+          rm -f -- openwiki/.run.json
+          mkdir -p out
+          cp -R openwiki out/openwiki
+          cp AGENTS.md out/AGENTS.md
+          if [ -e CLAUDE.md ]; then cp CLAUDE.md out/CLAUDE.md; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openwiki-docs
+          path: out/
+          include-hidden-files: true
+          retention-days: 3
+
+  open-pr:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: openwiki-docs
+          path: out
+
+      - name: Apply generated docs
+        run: |
+          rm -rf openwiki
+          cp -R out/openwiki openwiki
+          cp out/AGENTS.md AGENTS.md
+          if [ -e out/CLAUDE.md ]; then cp out/CLAUDE.md CLAUDE.md; fi
+          rm -rf out
+
+      - name: List paths
+        id: paths
+        # CLAUDE.md is listed only when present: git add fails on a missing path and then stages nothing.
+        run: |
+          paths=openwiki,AGENTS.md
           if [ -e CLAUDE.md ]; then paths="$paths,CLAUDE.md"; fi
           echo "list=$paths" >> "$GITHUB_OUTPUT"
 
       - name: Create OpenWiki update pull request
         id: create-pr
-        if: ${{ !cancelled() }}
         uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           add-paths: ${{ steps.paths.outputs.list }}
           branch: openwiki/update
           commit-message: "docs: update OpenWiki"
           title: "docs: update OpenWiki"
           body: |
-            Automated OpenWiki documentation update.
-
-            OpenWiki result: ${{ steps.openwiki.outcome }}
-
-            When the result is `failure`, this PR intentionally preserves only the
-            pages completed before the failure. Merge it to make that progress the
-            baseline for the next scheduled run.
+            Automated OpenWiki documentation update from a complete `openwiki code --update` run.
 
       - name: Annotate OpenWiki update pull request
-        if: ${{ !cancelled() && steps.create-pr.outputs.pull-request-url != '' }}
+        if: ${{ steps.create-pr.outputs.pull-request-url != '' }}
         run: echo "::notice title=OpenWiki update pull request::${{ steps.create-pr.outputs.pull-request-url }}"
-
-      - name: Propagate OpenWiki failure
-        if: ${{ steps.openwiki.outcome == 'failure' }}
-        run: exit 1

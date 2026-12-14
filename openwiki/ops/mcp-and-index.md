@@ -60,4 +60,12 @@ Optional local viewers, upstream as shipped: OpenWiki's visualizer and the CodeG
 
 ## Refreshing the wiki
 
-`.github/workflows/openwiki-update.yml` runs `openwiki code --update` and opens a docs PR. It runs only when started by hand until the `OPENAI_API_KEY` repository secret exists. Locally, run `openwiki code --update` from a checkout with full Git history.
+`.github/workflows/openwiki-update.yml` runs `openwiki code --update` and opens a docs PR. It needs the `OPENAI_API_KEY` repository secret and the `OPENWIKI_MODEL_ID` repository variable (an OpenAI model id OpenWiki 0.9.0 accepts), and stops before generating anything without them. It runs only when started by hand.
+
+- The generating job has read-only credentials; a second job opens the PR from the generated files, and stages only `openwiki/`, `AGENTS.md` and `CLAUDE.md`, never a workflow file.
+
+Rule for every workflow here: a third-party CLI (`openwiki`, `codegraph` or any other) runs only in a job with `contents: read` and `persist-credentials: false`, so no write credential is in its workspace. Anything that writes to the repository runs in a separate job that never executes that CLI.
+- A failed run opens no PR.
+- `openwiki/.last-update.json` names the commit the committed pages describe; the next run documents only what changed since.
+
+Locally, run `openwiki code --update` from a checkout with full Git history.

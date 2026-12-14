@@ -10,6 +10,8 @@ jobs:
   index:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     env:
       CODEGRAPH_VERSION: 1.6.7
       CODEGRAPH_TELEMETRY: '0'

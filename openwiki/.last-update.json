@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-12-13T17:55:01.147Z",
-  "command": "init",
-  "gitHead": "ba2f37b280f467f335e8157639392e72ee4ed8a7",
+  "updatedAt": "2026-12-14T14:50:00.000Z",
+  "command": "update",
+  "gitHead": "a4b5fe81c931bcec9d4b735111a50c4e9150568e",
   "model": "host-agent/cursor",
   "status": "complete",
   "language": "en"

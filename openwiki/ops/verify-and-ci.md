@@ -20,7 +20,7 @@ Details: `scripts/README.md`, root `package.json` `scripts.verify`.
 | Workflow | Path | Role |
 |---|---|---|
 | CI | `.github/workflows/ci.yml` | Same checks as `verify`, as named steps |
-| OpenWiki update | `.github/workflows/openwiki-update.yml` | Started by hand; opens a docs PR; needs the `OPENAI_API_KEY` secret |
+| OpenWiki update | `.github/workflows/openwiki-update.yml` | Started by hand; opens a docs PR; needs the `OPENAI_API_KEY` secret and the `OPENWIKI_MODEL_ID` variable |
 | CodeGraph index | `.github/workflows/codegraph-index.yml` | Started by hand; builds `.codegraph/` and uploads it as an artifact for the remote MCP host |
 | Source build | `.github/workflows/source-build.yml` | Source/build-related automation |
 

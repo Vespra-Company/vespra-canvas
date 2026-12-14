@@ -35,6 +35,8 @@ flowchart LR
 |---|---|---|
 | Wiki | `openwiki/` at the repo's commit | Committed in every opted-in repo |
 | Graph artifact | `codegraph.tar.gz` plus `manifest.json` (`schema`, `repo`, `commit`, `codegraph`) from `.github/workflows/codegraph-index.yml` | Workflow in this repo, started by hand |
+
+An Actions artifact is readable by anyone who can read the repository's Actions. In a private repo the graph is a dense map of private code, so keep the artifact's retention short and move it to the authenticated R2 store once that exists.
 | Store | R2, one prefix per `owner/repo/commit/`, with a `latest.json` per repo | Not built |
 | Router | A Worker that maps `/mcp/<repoId>` to that repo's container | Not built |
 | Query host | A Cloudflare Container running both stdio servers behind an HTTP bridge, loading the wiki and index for its repo from R2 at start | Not built |
@@ -55,7 +57,7 @@ The graph is a SQLite database of a few hundred MB, read by a Node CLI with nati
 1. Commit an `openwiki/` folder, generated with `openwiki code` and kept by the update workflow.
 2. Add `.codegraph/` to `.gitignore`.
 3. Copy the "Knowledge retrieval" section of this repo's `AGENTS.md`, between the `OPENWIKI` markers.
-4. Copy `.github/workflows/codegraph-index.yml`.
+4. Copy `.github/workflows/codegraph-index.yml`. Keep its `contents: read` and `persist-credentials: false`: a third-party CLI never runs with write credentials in its workspace.
 5. Register the repo's id with the router.
 
 Steps 1 to 4 make the repo work locally on day one; step 5 puts it on the shared host. The Coolify, Gitea and GitLab forks follow the same five steps; a repo whose workflows are locked (`gh actions-lock`) regenerates its lock after step 4.
