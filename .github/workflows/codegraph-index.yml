@@ -1,0 +1,43 @@
+name: CodeGraph Index
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CODEGRAPH_VERSION: 1.6.7
+      CODEGRAPH_TELEMETRY: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Install CodeGraph
+        run: npm install --global "@colbymchenry/codegraph@${CODEGRAPH_VERSION}"
+      - name: Build the index
+        run: codegraph init --yes .
+      - name: Package the index
+        run: |
+          sqlite3 .codegraph/codegraph.db 'PRAGMA wal_checkpoint(TRUNCATE);'
+          mkdir -p artifact
+          tar --exclude='*.db-shm' --exclude='*.db-wal' --exclude='daemon*' --exclude='*.log' \
+            -czf artifact/codegraph.tar.gz .codegraph
+          jq -n \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg commit "$GITHUB_SHA" \
+            --arg codegraph "$CODEGRAPH_VERSION" \
+            '{schema: 1, repo: $repo, commit: $commit, codegraph: $codegraph}' > artifact/manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codegraph-index
+          path: artifact/
+          retention-days: 14
