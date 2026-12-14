@@ -58,7 +58,7 @@ The graph is a SQLite database of a few hundred MB, read by a Node CLI with nati
 4. Copy `.github/workflows/codegraph-index.yml`.
 5. Register the repo's id with the router.
 
-Steps 1 to 4 make the repo work locally on day one; step 5 puts it on the shared host.
+Steps 1 to 4 make the repo work locally on day one; step 5 puts it on the shared host. The Coolify, Gitea and GitLab forks follow the same five steps; a repo whose workflows are locked (`gh actions-lock`) regenerates its lock after step 4.
 
 ## Out of scope
 
