@@ -19,6 +19,7 @@ import '@renderer/styles.css';
 import { App } from '@renderer/App.js';
 import { registerStudioIcons } from '@renderer/icons/registry.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
+import { useSettingsStore } from '@renderer/settings/store.js';
 import { LAB_WORKSPACE } from './transcript.js';
 import { trackInputModality } from '@renderer/inputModality.js';
 import { WindowFrame } from '@renderer/topbar/WindowFrame.js';
@@ -47,13 +48,14 @@ seedCapabilities({ account: true, teams: true, github: true, report: true, surve
 
 registerStudioIcons();
 void primeFlags();
+useSettingsStore.setState({ experimentalCodePanel: true });
 useWorkspaceStore.getState().setWorkspace({
   ...LAB_WORKSPACE,
-  workspacePath: '/workspaces/skylark',
-  sourcePath: '/lab/react-project-v1',
-  sourceRepoRoot: '/lab/react-project-v1',
+  workspacePath: '/workspaces/vespra-storefront',
+  sourcePath: '/lab/vespra-storefront',
+  sourceRepoRoot: '/lab/vespra-storefront',
   repoIdentity: 'lab',
-  displayName: 'Checkout redesign',
+  displayName: 'Vespra Storefront v2',
   copiedEnvFiles: [],
 });
 trackInputModality();

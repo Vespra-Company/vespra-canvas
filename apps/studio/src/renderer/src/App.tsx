@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { SlidersHorizontal, Sparkles } from 'lucide-react';
 import { CanvasNotice } from './canvas/CanvasNotice.js';
 import { Dialog } from './overlay/Dialog.js';
 import { GithubImportFlow, SETTINGS_FLOW_HEIGHT, SETTINGS_FLOW_WIDTH } from './github-import/GithubImport.js';
@@ -23,6 +24,10 @@ import { ExportPanel } from './canvas/artifact/ExportPanel.js';
 import { useExportPanel } from './canvas/artifact/exportPanelState.js';
 import { ChatRegion } from './chat/ChatRegion.js';
 import { CodePanelSurface } from './code/CodePanelSurface.js';
+import { DesignSystemPanel } from './design-system/DesignSystemPanel.js';
+import { DesignInspector } from './inspector/DesignInspector.js';
+import './inspector/inspector.css';
+import { StackBackendPanel } from './stack/StackBackendPanel.js';
 import { useLeftPanelView } from './rail/useLeftPanelView.js';
 import { t } from '@studio/i18n';
 import { REGION } from './layout.js';
@@ -49,8 +54,13 @@ import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
 const SidebarSurface = memo(Sidebar);
+const DesignSystemSurface = memo(DesignSystemPanel);
+const StackBackendSurface = memo(StackBackendPanel);
 const ArtifactsSurface = memo(ArtifactSidebar);
 const CodeSurface = memo(CodePanelSurface);
+const DesignInspectorSurface = memo(DesignInspector);
+
+type RightDockTab = 'design' | 'agent';
 
 export function App({
   restoredWorkspace,
@@ -59,8 +69,6 @@ export function App({
 }: {
   restoredWorkspace?: WorkspaceCreated;
   creating?: ProjectCreateState;
-  /** A prop, not a context read: the editor's bar controls render at the shared
-   * bar, outside this file's provider (ONL-1935). */
   onExitToProjects: () => void;
 }): React.JSX.Element {
   const mode = useCanvasStore((state) => state.mode);
@@ -68,9 +76,13 @@ export function App({
   const isExportOpen = useExportPanel((state) => state.isOpen);
   const inPlaceChat = useFlag('in-place-chat');
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
+  const [rightTab, setRightTab] = useState<RightDockTab>('design');
 
-  /* Two ids for one behaviour: the registry is keyed by binding, so its
-     conflict guard sees each combo. */
+  const selectedTag = useCanvasStore((state) => {
+    const first = state.elementSelections[0];
+    return first ? `<${first.evidence.tag.toLowerCase()} />` : undefined;
+  });
+
   const chromeHidden = useCanvasStore(isChromeHidden);
   const toggleChrome = useCanvasStore((state) => state.toggleChrome);
   useShortcut('ui.toggle-chrome', toggleChrome);
@@ -87,13 +99,7 @@ export function App({
     top: 0,
     bottom: 0,
     [edge]: 0,
-    // Declared, not inherited from DOM order: React Flow's root hardcodes
-    // `z-index: 0` over any style prop, so ordering here is otherwise invisible.
     zIndex: LAYER.raised,
-    // Collapsed, never unmounted: the chat panel is where Create PR and the
-    // composer's chips submit prompts. `display: none` keeps its subscriptions
-    // alive and takes it out of hit-testing, which `visibility: hidden` leaves
-    // as an invisible strip eating canvas drags.
     ...(isPanelHidden(edge) ? { display: 'none' } : {}),
   });
 
@@ -139,12 +145,21 @@ export function App({
   const covered = usePanelCover();
   const [githubOpen, setGithubOpen] = useState(false);
   const closeGithub = (): void => { dismissGithub(); setGithubOpen(false); };
-  // The band's press handler re-subscribes whenever this identity changes, so it keeps one across renders.
   const openGithub = useCallback(() => {
     setGithubOpen(true);
     void githubCommand({ kind: 'start', entryPoint: 'topbar' });
   }, []);
 
+  const leftAriaLabel =
+    isCode
+      ? t('code.panel.label')
+      : leftPanelView === 'artifacts'
+        ? t('rail.artifacts')
+        : leftPanelView === 'components'
+          ? t('rail.components')
+          : leftPanelView === 'stack'
+            ? t('rail.stack')
+            : t('sidebar.label');
 
   return (
     <ConnectFlowProvider
@@ -152,19 +167,12 @@ export function App({
       {...(creating ? { creating } : {})}
     >
       <Stack style={{ position: 'relative', width: '100%', height: '100%' }}>
-        {/* ⚠️ Stays inside `ConnectFlowProvider`'s children: the provider swaps
-            them for the project switcher, and unmounting with them takes Create
-            PR off a screen where submitting lands in an unseen transcript
-            (ONL-1935). */}
         <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} isExportOpen={isExportOpen} />
         <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
           purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
           {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}
         </Dialog>
 
-        {/* THE PANELS ARE OVERLAYS, NOT COLUMNS: `inset: 0` is what keeps a
-            panel from moving React Flow's bounds, measured at 259px of jump on
-            the Design→Interact toggle (ONL-1889). */}
         <Stack
           as="main"
           aria-label={t('canvas.region.label')}
@@ -214,7 +222,7 @@ export function App({
 
         <HStack
           as="aside"
-          aria-label={isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
+          aria-label={leftAriaLabel}
           width={REGION.rail + left.size}
           className="left-panel-width"
           data-testid="sidebar"
@@ -224,7 +232,17 @@ export function App({
           <RegionErrorBoundary region="sidebar" key={leftPanelView}
             fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
             <LeftPanelContent view={leftPanelView} width={left.size - 1}>
-              {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
+              {isCode ? (
+                <CodeSurface />
+              ) : leftPanelView === 'artifacts' ? (
+                <ArtifactsSurface />
+              ) : leftPanelView === 'components' ? (
+                <DesignSystemSurface />
+              ) : leftPanelView === 'stack' ? (
+                <StackBackendSurface />
+              ) : (
+                <SidebarSurface />
+              )}
             </LeftPanelContent>
           </RegionErrorBoundary>
           {!leftHidden && <ResizeHandle
@@ -254,13 +272,63 @@ export function App({
             <span aria-hidden="true" className="panel-resize-edge" />
           </ResizeHandle>}
           <RegionErrorBoundary region="chat">
-            {/* Over the chat, not instead of it: the draft and scroll survive an export (ONL-2593). */}
-            <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
-              {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
-              <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                {isChatOff ? null : <ChatSurface />}
+            <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, borderLeft: HAIRLINE }}>
+              <div className="vc-insp-dock-bar" data-testid="right-dock-switcher">
+                <div className="vc-insp-dock-seg" role="tablist" aria-label="Right studio dock">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightTab === 'design'}
+                    data-active={rightTab === 'design'}
+                    className="vc-insp-dock-btn"
+                    data-testid="right-dock-design"
+                    onClick={() => setRightTab('design')}
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>Design</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightTab === 'agent'}
+                    data-active={rightTab === 'agent'}
+                    className="vc-insp-dock-btn"
+                    data-testid="right-dock-agent"
+                    onClick={() => setRightTab('agent')}
+                  >
+                    <Sparkles size={12} />
+                    <span>Agent</span>
+                  </button>
+                </div>
               </div>
-              <ExportPanel />
+
+              <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
+                <div
+                  style={{
+                    display: rightTab === 'design' ? 'flex' : 'none',
+                    flex: '1 1 auto',
+                    minWidth: 0,
+                    minHeight: 0,
+                    ...(isExportOpen ? { visibility: 'hidden' } : {}),
+                  }}
+                >
+                  <DesignInspectorSurface selectedLabel={selectedTag} />
+                </div>
+
+                <div
+                  style={{
+                    display: rightTab === 'agent' ? 'flex' : 'none',
+                    flex: '1 1 auto',
+                    minWidth: 0,
+                    minHeight: 0,
+                    ...(isExportOpen ? { visibility: 'hidden' } : {}),
+                  }}
+                >
+                  {isChatOff ? null : <ChatSurface />}
+                </div>
+
+                <ExportPanel />
+              </div>
             </div>
           </RegionErrorBoundary>
         </HStack>

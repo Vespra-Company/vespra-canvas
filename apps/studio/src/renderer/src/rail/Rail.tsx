@@ -3,7 +3,14 @@ import { Stack, VStack } from '@astryxdesign/core/Layout';
 import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 
 import { t } from '@studio/i18n';
-import { GlyphCode, GlyphFiles, GlyphArtifact } from '../icons/glyphs.js';
+import {
+  GlyphArtifact,
+  GlyphCode,
+  GlyphComponents,
+  GlyphFiles,
+  GlyphStack,
+  type StudioGlyphComponent,
+} from '../icons/glyphs.js';
 import { OnlookMark } from '../icons/OnlookMark.js';
 import { REGION } from '../layout.js';
 import { HAIRLINE, SURFACE } from '../panels/rowGeometry.js';
@@ -12,18 +19,18 @@ import { useSettingsStore } from '../settings/store.js';
 import type { LeftPanelView } from './leftPanel.js';
 import { railItems, type RailItem } from './railItems.js';
 
-/** The canvas toolbar's control: `lg` for its 20px icon slot, height pinned back to `md` (ONL-2593). */
 const GLYPH = 20;
 export const RAIL_CONTROL = { height: 'var(--size-element-md)' } as const;
 const ITEM_BOX = { width: 'var(--size-element-lg)', height: 'var(--size-element-md)' } as const;
 
-const VIEW_GLYPH: Record<LeftPanelView, typeof GlyphFiles> = {
+const VIEW_GLYPH: Record<LeftPanelView, StudioGlyphComponent> = {
   designs: GlyphFiles,
+  components: GlyphComponents,
+  stack: GlyphStack,
   artifacts: GlyphArtifact,
   code: GlyphCode,
 };
 
-/** Separates the mark from the views it is not one of; `24` is the mock's own number, half the rail's width. */
 const RULE_WIDTH = 24;
 
 const CAPTION = {
@@ -34,6 +41,16 @@ const CAPTION = {
   pointerEvents: 'none',
   userSelect: 'none',
 } as const;
+
+function isLeftPanelView(value: unknown): value is LeftPanelView {
+  return (
+    value === 'designs' ||
+    value === 'components' ||
+    value === 'stack' ||
+    value === 'artifacts' ||
+    value === 'code'
+  );
+}
 
 function ViewToggle({ item, isActive }: { item: RailItem & { view: LeftPanelView }; isActive: boolean }): React.JSX.Element {
   const Glyph = VIEW_GLYPH[item.view];
@@ -58,13 +75,10 @@ export interface RailViewProps {
   codeEnabled?: boolean;
   view: LeftPanelView;
   onView: (view: LeftPanelView) => void;
-  /** The mark, and whatever it opens. */
   head?: React.ReactNode;
-  /** Help, and whatever it opens. */
   foot?: React.ReactNode;
 }
 
-/** Floats with the left panel and never enters layout flow; `App.tsx`'s aside carries the rail's width and the panel's together (ONL-1889, ONL-2563). */
 export function RailView({ view, onView, head, foot, codeEnabled = false }: RailViewProps): React.JSX.Element {
   const items = railItems(codeEnabled);
   const views = items.filter(
@@ -115,8 +129,7 @@ export function RailView({ view, onView, head, foot, codeEnabled = false }: Rail
         size="lg"
         value={view}
         onChange={(next) => {
-          // The group reports a press on the ACTIVE toggle as null; the panel always shows one of the two, so that press is a no-op.
-          if (next === 'designs' || next === 'artifacts' || next === 'code') onView(next);
+          if (isLeftPanelView(next)) onView(next);
         }}
         data-testid="rail-views"
       >

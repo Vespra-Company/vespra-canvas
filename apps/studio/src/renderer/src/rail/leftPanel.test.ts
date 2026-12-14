@@ -5,8 +5,10 @@ import { leftOverlayWidth, leftPanelWidth } from './leftPanel.js';
 const PANELS: PanelsState = { sidebar: 260, end: 300, code: 640 };
 
 describe('which stored width a left-panel view opens at', () => {
-  it('reads the designs view from one key and the code view from another', () => {
+  it('reads sidebar-width views from sidebar and the code view from code', () => {
     expect(leftPanelWidth('designs', PANELS)).toBe(PANELS.sidebar);
+    expect(leftPanelWidth('components', PANELS)).toBe(PANELS.sidebar);
+    expect(leftPanelWidth('stack', PANELS)).toBe(PANELS.sidebar);
     expect(leftPanelWidth('artifacts', PANELS)).toBe(PANELS.sidebar);
     expect(leftPanelWidth('code', PANELS)).toBe(PANELS.code);
   });
