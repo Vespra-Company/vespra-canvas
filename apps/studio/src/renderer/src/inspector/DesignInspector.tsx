@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Check, Copy, Monitor, RotateCcw, Smartphone, Tablet } from 'lucide-react';
+import { Check, Copy, FileCode2, Monitor, RotateCcw, Smartphone, Tablet } from 'lucide-react';
+import { studio } from '../bridge.js';
+import { ignoreRefusal } from '../refusal.js';
 import './inspector.css';
 
 type BreakpointId = 'desktop' | 'tablet' | 'phone';
@@ -9,13 +11,21 @@ type Direction = 'row' | 'col';
 type SizeMode = 'fill' | 'fit' | 'fixed' | 'rel';
 type DistributeMode = 'start' | 'center' | 'end' | 'between';
 
+interface BoxSides {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 interface StyleSlice {
   layout: LayoutKind;
   direction: Direction;
   distribute: DistributeMode;
   alignIndex: number;
   gap: number;
-  padding: number;
+  margin: BoxSides;
+  padding: BoxSides;
   gridCols: number;
   widthMode: SizeMode;
   widthPx: number;
@@ -34,7 +44,8 @@ const DEFAULT_SLICE: StyleSlice = {
   distribute: 'between',
   alignIndex: 4,
   gap: 16,
-  padding: 24,
+  margin: { top: 0, right: 0, bottom: 24, left: 0 },
+  padding: { top: 24, right: 24, bottom: 24, left: 24 },
   gridCols: 3,
   widthMode: 'fill',
   widthPx: 640,
@@ -76,13 +87,34 @@ function sizeClass(axis: 'w' | 'h', mode: SizeMode, px: number): string {
   }
 }
 
+function boxClasses(prefix: string, kind: 'm' | 'p', box: BoxSides): string[] {
+  const { top, right, bottom, left } = box;
+  if (top === 0 && right === 0 && bottom === 0 && left === 0) return [];
+  if (top === right && right === bottom && bottom === left) {
+    return [`${prefix}${kind}-[${top}px]`];
+  }
+  const out: string[] = [];
+  if (top !== 0) out.push(`${prefix}${kind}t-[${top}px]`);
+  if (right !== 0) out.push(`${prefix}${kind}r-[${right}px]`);
+  if (bottom !== 0) out.push(`${prefix}${kind}b-[${bottom}px]`);
+  if (left !== 0) out.push(`${prefix}${kind}l-[${left}px]`);
+  return out;
+}
+
+export function applyClassesToJsxSource(source: string, classString: string): string {
+  if (/className="[^"]*"/.test(source)) {
+    return source.replace(/className="[^"]*"/, `className="${classString}"`);
+  }
+  return source.replace(/<([a-zA-Z0-9_]+)(\s|>)/, `<$1 className="${classString}"$2`);
+}
+
 function buildTailwindString(
+  selectorClasses: readonly string[],
   slice: StyleSlice,
   bp: BreakpointId,
   elemState: ElementStateId,
 ): string {
-  const prefix =
-    bp === 'tablet' ? 'max-lg:' : bp === 'phone' ? 'max-sm:' : '';
+  const prefix = bp === 'tablet' ? 'max-lg:' : bp === 'phone' ? 'max-sm:' : '';
   const statePrefix =
     elemState === 'hover'
       ? 'hover:'
@@ -93,7 +125,7 @@ function buildTailwindString(
           : '';
   const p = `${prefix}${statePrefix}`;
 
-  const parts: string[] = [];
+  const parts: string[] = [...selectorClasses];
   if (slice.layout === 'stack') {
     parts.push(`${p}flex`, `${p}flex-${slice.direction}`);
     const alignPair = ALIGN_CLASSES[slice.alignIndex] ?? 'items-center justify-between';
@@ -106,7 +138,9 @@ function buildTailwindString(
     parts.push(`${p}grid`, `${p}grid-cols-${slice.gridCols}`);
   }
 
-  parts.push(`${p}gap-[${slice.gap}px]`, `${p}p-[${slice.padding}px]`);
+  parts.push(`${p}gap-[${slice.gap}px]`);
+  parts.push(...boxClasses(p, 'p', slice.padding));
+  parts.push(...boxClasses(p, 'm', slice.margin));
   parts.push(`${p}${sizeClass('w', slice.widthMode, slice.widthPx)}`);
   parts.push(`${p}${sizeClass('h', slice.heightMode, slice.heightPx)}`);
   parts.push(slice.radius >= 999 ? `${p}rounded-full` : `${p}rounded-[${slice.radius}px]`);
@@ -135,19 +169,27 @@ function springCurvePath(stiffness: number, damping: number): string {
 export interface DesignInspectorProps {
   selectedLabel?: string | undefined;
   selectedSource?: string | undefined;
+  selectedClasses?: readonly string[] | undefined;
 }
 
 export function DesignInspector({
   selectedLabel,
   selectedSource,
+  selectedClasses,
 }: DesignInspectorProps): React.JSX.Element {
   const [bp, setBp] = useState<BreakpointId>('desktop');
   const [elemState, setElemState] = useState<ElementStateId>('default');
+  const [customClasses, setCustomClasses] = useState<readonly string[]>(['hero-stack', 'surface-card']);
+  const [classDraft, setClassDraft] = useState('');
   const [baseSlice, setBaseSlice] = useState<StyleSlice>(DEFAULT_SLICE);
   const [overrides, setOverrides] = useState<Partial<Record<BreakpointId, Partial<StyleSlice>>>>({});
   const [stiffness, setStiffness] = useState(420);
   const [damping, setDamping] = useState(30);
   const [copied, setCopied] = useState(false);
+  const [appliedFile, setAppliedFile] = useState<string | null>(null);
+
+  const activeSelectorClasses = selectedClasses && selectedClasses.length > 0 ? selectedClasses : customClasses;
+  const targetFile = selectedSource ?? 'src/components/HeroSection.tsx';
 
   const bpOverride = bp === 'desktop' ? undefined : overrides[bp];
   const current: StyleSlice = { ...baseSlice, ...bpOverride };
@@ -164,6 +206,23 @@ export function DesignInspector({
     }
   };
 
+  const updateBoxSide = (boxKey: 'margin' | 'padding', side: keyof BoxSides, raw: string): void => {
+    const num = Number(raw);
+    const safe = Number.isFinite(num) ? num : 0;
+    update(boxKey, { ...current[boxKey], [side]: safe });
+  };
+
+  const addSelectorClass = (): void => {
+    const trimmed = classDraft.trim().replace(/^\./, '');
+    if (trimmed === '' || activeSelectorClasses.includes(trimmed)) return;
+    setCustomClasses([...activeSelectorClasses, trimmed]);
+    setClassDraft('');
+  };
+
+  const removeSelectorClass = (cls: string): void => {
+    setCustomClasses(activeSelectorClasses.filter((item) => item !== cls));
+  };
+
   const resetBpOverrides = (): void => {
     if (bp === 'desktop') return;
     setOverrides((prev) => {
@@ -173,12 +232,30 @@ export function DesignInspector({
     });
   };
 
-  const tailwindClasses = buildTailwindString(current, bp, elemState);
+  const tailwindClasses = buildTailwindString(activeSelectorClasses, current, bp, elemState);
 
   const copyClasses = (): void => {
     void navigator.clipboard?.writeText(tailwindClasses);
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
+  };
+
+  const applyToSourceFile = (): void => {
+    const cleanPath = targetFile.split(':')[0]!;
+    studio()
+      .codeRead({ path: cleanPath })
+      .then((read) => {
+        if (!read.ok) return;
+        const updated = applyClassesToJsxSource(read.text, tailwindClasses);
+        return studio().codeWrite({ path: cleanPath, text: updated, expected: read.snapshot });
+      })
+      .then((written) => {
+        if (written && written.ok) {
+          setAppliedFile(cleanPath.split('/').pop() ?? cleanPath);
+          setTimeout(() => setAppliedFile(null), 1600);
+        }
+      })
+      .catch(ignoreRefusal('inspector', 'apply classes'));
   };
 
   return (
@@ -198,7 +275,39 @@ export function DesignInspector({
             </button>
           )}
         </div>
-        <span className="vc-insp-file-loc">{selectedSource ?? 'src/components/HeroSection.tsx:24'}</span>
+        <span className="vc-insp-file-loc">{`${targetFile} · Selector`}</span>
+
+        {/* Webflow Style Selector & Combo-Class Bar */}
+        <div className="vc-insp-selector-box" data-testid="insp-selector-bar">
+          {activeSelectorClasses.map((cls) => (
+            <span key={cls} className="vc-insp-class-pill">
+              <span>{`.${cls}`}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${cls}`}
+                className="vc-insp-class-remove"
+                onClick={() => removeSelectorClass(cls)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <input
+            type="text"
+            aria-label="Add combo class"
+            placeholder="+ class"
+            className="vc-insp-class-input"
+            data-testid="insp-add-class-input"
+            value={classDraft}
+            onChange={(e) => setClassDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addSelectorClass();
+              }
+            }}
+          />
+        </div>
 
         <div className="vc-insp-strip" aria-label="Responsive breakpoints">
           <button
@@ -252,7 +361,7 @@ export function DesignInspector({
       </div>
 
       <div className="vc-insp-scroll">
-        {/* Layout: Framer Stacks & Grids */}
+        {/* Framer Layout: Stacks & Grids */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
             <span>Layout</span>
@@ -345,31 +454,101 @@ export function DesignInspector({
           )}
 
           <div className="vc-insp-grid-row">
-            <span className="vc-insp-label">Gap / Pad</span>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              <input
-                type="number"
-                min={0}
-                max={128}
-                aria-label="Gap px"
-                className="vc-insp-num"
-                value={current.gap}
-                onChange={(e) => update('gap', Math.max(0, Number(e.target.value) || 0))}
-              />
-              <input
-                type="number"
-                min={0}
-                max={128}
-                aria-label="Padding px"
-                className="vc-insp-num"
-                value={current.padding}
-                onChange={(e) => update('padding', Math.max(0, Number(e.target.value) || 0))}
-              />
-            </div>
+            <span className="vc-insp-label">Gap</span>
+            <input
+              type="number"
+              min={0}
+              max={128}
+              aria-label="Gap px"
+              className="vc-insp-num"
+              value={current.gap}
+              onChange={(e) => update('gap', Math.max(0, Number(e.target.value) || 0))}
+            />
           </div>
         </div>
 
-        {/* Size: Framer Fill / Fit / Fixed / Rel */}
+        {/* Webflow Concentric Margin & Padding Box Model */}
+        <div className="vc-insp-section">
+          <div className="vc-insp-sec-head">
+            <span>Spacing (Box Model)</span>
+            <span className="vc-insp-file-loc">px</span>
+          </div>
+          <div className="vc-boxmodel-margin" data-testid="insp-box-model">
+            <span className="vc-boxmodel-tag">Margin</span>
+            <input
+              type="number"
+              aria-label="Margin top"
+              className="vc-boxmodel-val"
+              style={{ gridRow: 1, gridColumn: 2 }}
+              value={current.margin.top}
+              onChange={(e) => updateBoxSide('margin', 'top', e.target.value)}
+            />
+            <input
+              type="number"
+              aria-label="Margin left"
+              className="vc-boxmodel-val"
+              style={{ gridRow: 2, gridColumn: 1 }}
+              value={current.margin.left}
+              onChange={(e) => updateBoxSide('margin', 'left', e.target.value)}
+            />
+            <div className="vc-boxmodel-padding">
+              <span className="vc-boxmodel-tag">Padding</span>
+              <input
+                type="number"
+                aria-label="Padding top"
+                className="vc-boxmodel-val"
+                style={{ gridRow: 1, gridColumn: 2 }}
+                value={current.padding.top}
+                onChange={(e) => updateBoxSide('padding', 'top', e.target.value)}
+              />
+              <input
+                type="number"
+                aria-label="Padding left"
+                className="vc-boxmodel-val"
+                style={{ gridRow: 2, gridColumn: 1 }}
+                value={current.padding.left}
+                onChange={(e) => updateBoxSide('padding', 'left', e.target.value)}
+              />
+              <div className="vc-boxmodel-core">
+                {`${current.widthMode} × ${current.heightMode}`}
+              </div>
+              <input
+                type="number"
+                aria-label="Padding right"
+                className="vc-boxmodel-val"
+                style={{ gridRow: 2, gridColumn: 3 }}
+                value={current.padding.right}
+                onChange={(e) => updateBoxSide('padding', 'right', e.target.value)}
+              />
+              <input
+                type="number"
+                aria-label="Padding bottom"
+                className="vc-boxmodel-val"
+                style={{ gridRow: 3, gridColumn: 2 }}
+                value={current.padding.bottom}
+                onChange={(e) => updateBoxSide('padding', 'bottom', e.target.value)}
+              />
+            </div>
+            <input
+              type="number"
+              aria-label="Margin right"
+              className="vc-boxmodel-val"
+              style={{ gridRow: 2, gridColumn: 3 }}
+              value={current.margin.right}
+              onChange={(e) => updateBoxSide('margin', 'right', e.target.value)}
+            />
+            <input
+              type="number"
+              aria-label="Margin bottom"
+              className="vc-boxmodel-val"
+              style={{ gridRow: 3, gridColumn: 2 }}
+              value={current.margin.bottom}
+              onChange={(e) => updateBoxSide('margin', 'bottom', e.target.value)}
+            />
+          </div>
+        </div>
+
+        {/* Framer Size: Fill / Fit / Fixed / Rel */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
             <span>Size</span>
@@ -493,7 +672,7 @@ export function DesignInspector({
           </div>
         </div>
 
-        {/* Motion / Spring Physics */}
+        {/* Framer Interactions / Spring Physics */}
         <div className="vc-insp-section">
           <div className="vc-insp-sec-head">
             <span>Spring Transition</span>
@@ -527,12 +706,23 @@ export function DesignInspector({
       </div>
 
       <div className="vc-insp-footer">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span className="vc-insp-label">Live Tailwind Output (0-Token)</span>
-          <button type="button" className="vc-insp-chip" onClick={copyClasses} data-testid="insp-copy-classes">
-            {copied ? <Check size={10} /> : <Copy size={10} />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <span className="vc-insp-label">0-Token JSX Writeback</span>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button type="button" className="vc-insp-chip" onClick={copyClasses} data-testid="insp-copy-classes">
+              {copied ? <Check size={10} /> : <Copy size={10} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+            <button
+              type="button"
+              className="vc-insp-primary-btn"
+              onClick={applyToSourceFile}
+              data-testid="insp-apply-source"
+            >
+              {appliedFile ? <Check size={10} /> : <FileCode2 size={10} />}
+              <span>{appliedFile ? `Saved ${appliedFile}` : 'Apply JSX'}</span>
+            </button>
+          </div>
         </div>
         <div className="vc-insp-code-box" data-testid="insp-tailwind-output">
           {tailwindClasses}

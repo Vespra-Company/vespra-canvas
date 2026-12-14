@@ -1,36 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, Grid2x2, Plus } from 'lucide-react';
+import type { CodeSnapshot } from '@studio/events';
+import { studio } from '../bridge.js';
+import { ignoreRefusal } from '../refusal.js';
+import {
+  replaceCssVariableHex,
+  scanProjectDesignSystem,
+  wcagBadgeAgainstWhiteOrBlack,
+  type DiscoveredColorToken,
+  type DiscoveredComponent,
+  type VariantName,
+} from './scanner.js';
 import './design-system.css';
 
 type SystemTab = 'components' | 'tokens';
-type VariantName = 'primary' | 'secondary' | 'outline' | 'ghost';
 type SizeName = 'sm' | 'md' | 'lg';
 
-interface ComponentSpec {
-  id: string;
-  name: string;
-  filePath: string;
-  category: 'Primitives' | 'Layout' | 'Data' | 'Forms';
-  variants: readonly VariantName[];
-  propsSummary: string;
-}
-
-interface ColorToken {
-  id: string;
-  cssVar: string;
-  role: string;
-  value: string;
-  contrast: string;
-}
-
-const COMPONENTS: readonly ComponentSpec[] = [
+const FALLBACK_COMPONENTS: readonly DiscoveredComponent[] = [
   {
     id: 'button',
     name: 'Button',
     filePath: 'src/components/ui/button.tsx',
     category: 'Primitives',
     variants: ['primary', 'secondary', 'outline', 'ghost'],
-    propsSummary: 'variant · size · loading · icon',
   },
   {
     id: 'card-stack',
@@ -38,33 +30,30 @@ const COMPONENTS: readonly ComponentSpec[] = [
     filePath: 'src/components/ui/surface-card.tsx',
     category: 'Layout',
     variants: ['primary', 'secondary', 'outline'],
-    propsSummary: 'elevation · padding · interactive',
   },
   {
     id: 'data-table',
-    name: 'DataTable',
-    filePath: 'src/components/data/data-table.tsx',
+    name: 'OrdersTable',
+    filePath: 'src/components/data/orders-table.tsx',
     category: 'Data',
     variants: ['primary', 'outline'],
-    propsSummary: 'columns · sorting · emptyState · loading',
   },
   {
     id: 'field-input',
-    name: 'FormField',
-    filePath: 'src/components/forms/form-field.tsx',
+    name: 'CheckoutField',
+    filePath: 'src/components/forms/checkout-field.tsx',
     category: 'Forms',
     variants: ['primary', 'outline', 'ghost'],
-    propsSummary: 'label · validation · helperText',
   },
 ];
 
-const INITIAL_COLORS: readonly ColorToken[] = [
-  { id: 'bg-canvas', cssVar: '--bg-canvas', role: 'Canvas ground', value: '#0D0D0F', contrast: 'AAA 18.8:1' },
-  { id: 'bg-surface', cssVar: '--bg-surface', role: 'Panel surface', value: '#16161A', contrast: 'AAA 16.9:1' },
-  { id: 'bg-elevated', cssVar: '--bg-elevated', role: 'Elevated card', value: '#1F1F24', contrast: 'AAA 15.1:1' },
-  { id: 'border-subtle', cssVar: '--border-hairline', role: '1px hairline', value: '#2A2A32', contrast: 'UI 1.6:1' },
-  { id: 'text-primary', cssVar: '--text-primary', role: 'Primary ink', value: '#F4F4F6', contrast: 'AAA 18.2:1' },
-  { id: 'accent-blue', cssVar: '--accent-selection', role: 'Selection & focus', value: '#0099FF', contrast: 'AA 7.4:1' },
+const FALLBACK_COLORS: readonly DiscoveredColorToken[] = [
+  { id: 'bg-canvas', cssVar: '--bg-canvas', role: 'Bg canvas', value: '#0D0D0F', contrast: 'AAA 18.8:1', sourcePath: 'src/styles/tokens.css' },
+  { id: 'bg-surface', cssVar: '--bg-surface', role: 'Bg surface', value: '#16161A', contrast: 'AAA 16.9:1', sourcePath: 'src/styles/tokens.css' },
+  { id: 'bg-elevated', cssVar: '--bg-elevated', role: 'Bg elevated', value: '#1F1F24', contrast: 'AAA 15.1:1', sourcePath: 'src/styles/tokens.css' },
+  { id: 'border-hairline', cssVar: '--border-hairline', role: 'Border hairline', value: '#2A2A32', contrast: 'AAA 13.7:1', sourcePath: 'src/styles/tokens.css' },
+  { id: 'text-primary', cssVar: '--text-primary', role: 'Text primary', value: '#F4F4F6', contrast: 'AAA 18.2:1', sourcePath: 'src/styles/tokens.css' },
+  { id: 'accent-selection', cssVar: '--accent-selection', role: 'Accent selection', value: '#0099FF', contrast: 'AA 7.4:1', sourcePath: 'src/styles/tokens.css' },
 ];
 
 const TYPE_SCALE = [
@@ -102,15 +91,42 @@ export interface DesignSystemPanelProps {
 export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): React.JSX.Element {
   const [tab, setTab] = useState<SystemTab>('components');
   const [query, setQuery] = useState('');
-  const [selectedComp, setSelectedComp] = useState<string>('button');
+  const [components, setComponents] = useState<readonly DiscoveredComponent[]>(FALLBACK_COMPONENTS);
+  const [selectedComp, setSelectedComp] = useState<string>(FALLBACK_COMPONENTS[0]!.id);
   const [activeVariant, setActiveVariant] = useState<VariantName>('primary');
   const [activeSize, setActiveSize] = useState<SizeName>('md');
-  const [matrixOpenId, setMatrixOpenId] = useState<string | null>('button');
-  const [colors, setColors] = useState<readonly ColorToken[]>(INITIAL_COLORS);
+  const [matrixOpenId, setMatrixOpenId] = useState<string | null>(FALLBACK_COMPONENTS[0]!.id);
+  const [colors, setColors] = useState<readonly DiscoveredColorToken[]>(FALLBACK_COLORS);
+  const [tokenFile, setTokenFile] = useState<{ path: string; snapshot: CodeSnapshot; text: string } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    scanProjectDesignSystem(studio())
+      .then((res) => {
+        if (!active) return;
+        if (res.components.length > 0) {
+          setComponents(res.components);
+          setSelectedComp(res.components[0]!.id);
+          setMatrixOpenId(res.components[0]!.id);
+        }
+        if (res.colors.length > 0) {
+          setColors(res.colors);
+        }
+        if (res.tokenFilePath && res.tokenSnapshot && res.tokenFileText !== null) {
+          setTokenFile({ path: res.tokenFilePath, snapshot: res.tokenSnapshot, text: res.tokenFileText });
+        }
+      })
+      .catch(ignoreRefusal('sidebar', 'design system scan'));
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredComponents = COMPONENTS.filter(
+  const filteredComponents = components.filter(
     (comp) =>
       normalizedQuery === '' ||
       comp.name.toLowerCase().includes(normalizedQuery) ||
@@ -125,8 +141,35 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
       token.role.toLowerCase().includes(normalizedQuery),
   );
 
-  const updateColor = (id: string, nextHex: string): void => {
-    setColors((prev) => prev.map((tok) => (tok.id === id ? { ...tok, value: nextHex.toUpperCase() } : tok)));
+  const updateColor = (id: string, cssVar: string, nextHex: string): void => {
+    const normalized = nextHex.toUpperCase();
+    const isFullHex = /^#[0-9A-F]{6}$/.test(normalized);
+    setColors((prev) =>
+      prev.map((tok) =>
+        tok.id === id
+          ? {
+              ...tok,
+              value: normalized,
+              ...(isFullHex ? { contrast: wcagBadgeAgainstWhiteOrBlack(normalized) } : {}),
+            }
+          : tok,
+      ),
+    );
+    if (isFullHex && tokenFile) {
+      const updatedCss = replaceCssVariableHex(tokenFile.text, cssVar, normalized);
+      if (updatedCss !== tokenFile.text) {
+        studio()
+          .codeWrite({ path: tokenFile.path, text: updatedCss, expected: tokenFile.snapshot })
+          .then((written) => {
+            if (written.ok) {
+              setTokenFile({ path: tokenFile.path, snapshot: written.snapshot, text: updatedCss });
+              setSavedNotice(`Synced ${cssVar}`);
+              setTimeout(() => setSavedNotice(null), 1500);
+            }
+          })
+          .catch(ignoreRefusal('sidebar', 'token write'));
+      }
+    }
   };
 
   const copyToken = (id: string, text: string): void => {
@@ -140,7 +183,9 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
       <div className="vc-ds-header">
         <div className="vc-ds-title-row">
           <span className="vc-ds-title">Design System</span>
-          <span className="vc-ds-badge">2-Way Sync</span>
+          <span className="vc-ds-badge" data-testid="ds-sync-badge">
+            {savedNotice ?? (tokenFile ? tokenFile.path.split('/').pop() : 'Variables')}
+          </span>
         </div>
 
         <div className="vc-ds-tabs" role="tablist" aria-label="Design system sections">
@@ -153,7 +198,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             data-testid="ds-tab-components"
             onClick={() => setTab('components')}
           >
-            Components ({COMPONENTS.length})
+            Components ({components.length})
           </button>
           <button
             type="button"
@@ -164,7 +209,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             data-testid="ds-tab-tokens"
             onClick={() => setTab('tokens')}
           >
-            Tokens ({colors.length + TYPE_SCALE.length})
+            Variables ({colors.length + TYPE_SCALE.length})
           </button>
         </div>
 
@@ -182,7 +227,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
         {tab === 'components' ? (
           <>
             <div className="vc-ds-section-label">
-              <span>Project Registry</span>
+              <span>Worktree Components</span>
               <span>CVA / TSX</span>
             </div>
 
@@ -195,7 +240,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                   key={comp.id}
                   className="vc-ds-card"
                   data-selected={isSelected}
-                  data-testid={`ds-component-${comp.id}`}
+                  data-testid={`ds-component-${comp.name.toLowerCase()}`}
                 >
                   <button
                     type="button"
@@ -218,10 +263,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                             type="button"
                             className="vc-ds-pill"
                             data-active={activeVariant === v}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveVariant(v);
-                            }}
+                            onClick={() => setActiveVariant(v)}
                           >
                             {v}
                           </button>
@@ -232,10 +274,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                             type="button"
                             className="vc-ds-pill"
                             data-active={activeSize === sz}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveSize(sz);
-                            }}
+                            onClick={() => setActiveSize(sz)}
                           >
                             {sz}
                           </button>
@@ -251,7 +290,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                   )}
 
                   {isMatrixOpen && (
-                    <div className="vc-ds-matrix-grid" data-testid={`ds-matrix-${comp.id}`}>
+                    <div className="vc-ds-matrix-grid" data-testid={`ds-matrix-${comp.name.toLowerCase()}`}>
                       {(['Default', 'Hover', 'Disabled'] as const).map((stateName, idx) => (
                         <div key={stateName} className="vc-ds-matrix-cell" style={{ opacity: idx === 2 ? 0.45 : 1 }}>
                           <span
@@ -273,8 +312,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                     <button
                       type="button"
                       className="vc-ds-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         copyToken(comp.id, jsxSnippet);
                         onInsertSnippet?.(jsxSnippet);
                       }}
@@ -285,10 +323,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                     <button
                       type="button"
                       className="vc-ds-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMatrixOpenId(isMatrixOpen ? null : comp.id);
-                      }}
+                      onClick={() => setMatrixOpenId(isMatrixOpen ? null : comp.id)}
                     >
                       <Grid2x2 size={12} />
                       <span>{isMatrixOpen ? 'Hide States' : 'State Matrix'}</span>
@@ -302,7 +337,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
           <>
             <div className="vc-ds-section-label">
               <span>Color Variables</span>
-              <span>globals.css</span>
+              <span>{tokenFile ? tokenFile.path : 'CSS :root'}</span>
             </div>
             {filteredColors.map((tok) => (
               <div key={tok.id} className="vc-ds-token-row" data-testid={`ds-token-${tok.id}`}>
@@ -311,23 +346,21 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                     type="color"
                     aria-label={tok.cssVar}
                     className="vc-ds-color-input"
-                    value={tok.value}
-                    onChange={(e) => updateColor(tok.id, e.target.value)}
+                    value={/^#[0-9A-Fa-f]{6}$/.test(tok.value) ? tok.value : '#000000'}
+                    onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
                   />
                   <div className="vc-ds-token-meta">
                     <span className="vc-ds-token-name">{tok.cssVar}</span>
-                    <span className="vc-ds-token-sub">
-                      {tok.role} · {tok.contrast}
-                    </span>
+                    <span className="vc-ds-token-sub">{tok.contrast}</span>
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                   <input
                     type="text"
                     aria-label={`${tok.cssVar} hex`}
                     className="vc-ds-token-val"
                     value={tok.value}
-                    onChange={(e) => updateColor(tok.id, e.target.value)}
+                    onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
                   />
                   <button
                     type="button"
@@ -335,7 +368,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
                     title="Copy CSS var"
                     onClick={() => copyToken(tok.id, `var(${tok.cssVar})`)}
                   >
-                    {copiedId === tok.id ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedId === tok.id ? <Check size={10} /> : <Copy size={10} />}
                   </button>
                 </div>
               </div>

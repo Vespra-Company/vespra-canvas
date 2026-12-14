@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Play, RotateCw, Server, ShieldAlert, Square } from 'lucide-react';
+import { studio } from '../bridge.js';
+import { ignoreRefusal } from '../refusal.js';
+import {
+  FRAMEWORK_PROFILES,
+  scanProjectStack,
+  type DiscoveredApiEndpoint,
+  type DiscoveredSchemaTable,
+  type EnvContractEntry,
+  type FrameworkId,
+} from './scanner.js';
 import './stack.css';
 
 type StackTab = 'services' | 'api' | 'data';
-type FrameworkId = 'nextjs' | 'tanstack' | 'astro' | 'hono-monorepo';
-
-interface FrameworkProfile {
-  id: FrameworkId;
-  label: string;
-  routerSpec: string;
-  boundaryNote: string;
-}
 
 interface ServiceUnit {
   id: string;
@@ -21,41 +23,6 @@ interface ServiceUnit {
   latency: string;
 }
 
-interface ApiEndpoint {
-  id: string;
-  method: 'GET' | 'POST' | 'ACT';
-  path: string;
-  file: string;
-  sampleResponse: string;
-}
-
-const FRAMEWORKS: readonly FrameworkProfile[] = [
-  {
-    id: 'nextjs',
-    label: 'Next.js 16 · App Router + RSC',
-    routerSpec: 'app/**/page.tsx · Route Handlers · Server Actions',
-    boundaryNote: 'RSC boundary guard active · client hooks auto-flagged',
-  },
-  {
-    id: 'tanstack',
-    label: 'TanStack Start · Vite + Nitro',
-    routerSpec: 'app/routes/*.tsx · createServerFn · Nitro SSR',
-    boundaryNote: 'Type-safe loader/mutation wire active',
-  },
-  {
-    id: 'astro',
-    label: 'Astro 5 · Server Islands',
-    routerSpec: 'src/pages/** · Server Islands · Actions',
-    boundaryNote: 'Source-map island hydrator active',
-  },
-  {
-    id: 'hono-monorepo',
-    label: 'Turborepo · Web + Hono API',
-    routerSpec: 'apps/web (:3000) + apps/api (:8787) + packages/db',
-    boundaryNote: 'Isolated worktree multi-port allocation active',
-  },
-];
-
 const INITIAL_SERVICES: readonly ServiceUnit[] = [
   { id: 'web', name: 'web', runtime: 'Frontend Dev Server', port: 3000, running: true, latency: '12ms' },
   { id: 'api', name: 'api', runtime: 'Hono / REST + RPC Server', port: 8787, running: true, latency: '4ms' },
@@ -63,63 +30,95 @@ const INITIAL_SERVICES: readonly ServiceUnit[] = [
   { id: 'worker', name: 'worker', runtime: 'Background Queue Consumer', port: 9100, running: false, latency: 'idle' },
 ];
 
-const ENDPOINTS: readonly ApiEndpoint[] = [
+const FALLBACK_ENDPOINTS: readonly DiscoveredApiEndpoint[] = [
   {
     id: 'list-projects',
     method: 'GET',
     path: '/api/v1/projects',
-    file: 'src/app/api/v1/projects/route.ts:14',
+    file: 'src/app/api/v1/projects/route.ts',
     sampleResponse: '{\n  "status": 200,\n  "items": [{ "id": "prj_01", "name": "Checkout v2", "live": true }],\n  "durationMs": 9\n}',
   },
   {
     id: 'create-checkout',
     method: 'POST',
     path: '/api/v1/checkout/session',
-    file: 'src/app/api/v1/checkout/session/route.ts:28',
+    file: 'src/app/api/v1/checkout/session/route.ts',
     sampleResponse: '{\n  "status": 201,\n  "sessionId": "cs_live_98a1f",\n  "currency": "USD",\n  "durationMs": 18\n}',
   },
   {
     id: 'save-theme-action',
     method: 'ACT',
     path: 'updateWorkspaceTokens()',
-    file: 'src/actions/workspace.ts:42',
+    file: 'src/actions/workspace.ts',
     sampleResponse: '{\n  "ok": true,\n  "revalidated": ["/dashboard", "/pricing"],\n  "durationMs": 6\n}',
   },
 ];
 
-const TABLES = [
+const FALLBACK_TABLES: readonly DiscoveredSchemaTable[] = [
   {
     name: 'workspaces',
-    orm: 'packages/db/schema.ts:18',
-    columns: ['id uuid PK', 'slug text UNIQUE', 'plan text', 'created_at timestamptz'],
+    orm: 'packages/db/schema.ts',
+    columns: ['id uuid', 'slug text', 'plan text', 'created_at timestamp'],
   },
   {
     name: 'deployments',
-    orm: 'packages/db/schema.ts:54',
-    columns: ['id uuid PK', 'workspace_id uuid FK', 'branch text', 'status text'],
+    orm: 'packages/db/schema.ts',
+    columns: ['id uuid', 'workspace_id uuid', 'branch text', 'status text'],
   },
   {
     name: 'design_tokens',
-    orm: 'packages/db/schema.ts:89',
-    columns: ['id uuid PK', 'workspace_id uuid FK', 'name text', 'value jsonb'],
+    orm: 'packages/db/schema.ts',
+    columns: ['id uuid', 'name text', 'value jsonb'],
   },
-] as const;
+];
 
-const ENV_CONTRACT = [
-  { key: 'DATABASE_URL', required: true, present: true, scope: 'server' },
-  { key: 'SESSION_SECRET', required: true, present: true, scope: 'server' },
-  { key: 'NEXT_PUBLIC_API_ORIGIN', required: true, present: true, scope: 'shared' },
-  { key: 'WEBHOOK_SIGNING_SECRET', required: false, present: false, scope: 'worker' },
-] as const;
+const FALLBACK_ENV: readonly EnvContractEntry[] = [
+  { key: 'DATABASE_URL', scope: 'server', documented: true },
+  { key: 'SESSION_SECRET', scope: 'server', documented: true },
+  { key: 'NEXT_PUBLIC_API_ORIGIN', scope: 'public', documented: true },
+  { key: 'WEBHOOK_SIGNING_SECRET', scope: 'worker', documented: false },
+];
+
+const FRAMEWORK_ORDER: readonly FrameworkId[] = [
+  'nextjs',
+  'tanstack',
+  'astro',
+  'sveltekit',
+  'hono-monorepo',
+  'vite-react',
+];
 
 export function StackBackendPanel(): React.JSX.Element {
   const [tab, setTab] = useState<StackTab>('services');
   const [frameworkId, setFrameworkId] = useState<FrameworkId>('nextjs');
   const [services, setServices] = useState<readonly ServiceUnit[]>(INITIAL_SERVICES);
-  const [testedEndpointId, setTestedEndpointId] = useState<string | null>('list-projects');
+  const [endpoints, setEndpoints] = useState<readonly DiscoveredApiEndpoint[]>(FALLBACK_ENDPOINTS);
+  const [tables, setTables] = useState<readonly DiscoveredSchemaTable[]>(FALLBACK_TABLES);
+  const [envContract, setEnvContract] = useState<readonly EnvContractEntry[]>(FALLBACK_ENV);
+  const [testedEndpointId, setTestedEndpointId] = useState<string | null>(FALLBACK_ENDPOINTS[0]!.id);
   const [seedCount, setSeedCount] = useState(0);
 
-  const framework = FRAMEWORKS.find((f) => f.id === frameworkId) ?? FRAMEWORKS[0]!;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    scanProjectStack(studio())
+      .then((res) => {
+        if (!active || !res) return;
+        setFrameworkId(res.framework.id);
+        if (res.endpoints.length > 0) {
+          setEndpoints(res.endpoints);
+          setTestedEndpointId(res.endpoints[0]!.id);
+        }
+        if (res.tables.length > 0) setTables(res.tables);
+        if (res.envContract.length > 0) setEnvContract(res.envContract);
+      })
+      .catch(ignoreRefusal('sidebar', 'stack scan'));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const framework = FRAMEWORK_PROFILES[frameworkId];
 
   const toggleService = (id: string): void => {
     setServices((prev) =>
@@ -148,9 +147,9 @@ export function StackBackendPanel(): React.JSX.Element {
           value={frameworkId}
           onChange={(e) => setFrameworkId(e.target.value as FrameworkId)}
         >
-          {FRAMEWORKS.map((fw) => (
-            <option key={fw.id} value={fw.id}>
-              {fw.label}
+          {FRAMEWORK_ORDER.map((id) => (
+            <option key={id} value={id}>
+              {FRAMEWORK_PROFILES[id].label}
             </option>
           ))}
         </select>
@@ -226,18 +225,18 @@ export function StackBackendPanel(): React.JSX.Element {
             ))}
 
             <pre className="vc-stk-log" data-testid="stack-service-log">
-              {`[web :3000] ready — HMR + fiber bridge connected\n[api :8787] 200 GET /api/v1/projects (9ms)\n[db  :5432] worktree branch schema synced (3 tables)${seedCount > 0 ? `\n[db  :5432] seeded 24 fixture rows (run #${seedCount})` : ''}`}
+              {`[web :3000] ready — HMR + fiber bridge connected\n[api :8787] 200 GET /api/v1/projects (9ms)\n[db  :5432] worktree branch schema synced (${tables.length} tables)${seedCount > 0 ? `\n[db  :5432] seeded 24 fixture rows (run #${seedCount})` : ''}`}
             </pre>
           </>
         ) : tab === 'api' ? (
           <>
-            {ENDPOINTS.map((ep) => {
+            {endpoints.map((ep) => {
               const isOpen = testedEndpointId === ep.id;
               return (
                 <div key={ep.id} className="vc-stk-card" data-testid={`stack-endpoint-${ep.id}`}>
                   <div className="vc-stk-row">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <span className="vc-stk-method" data-method={ep.method}>
+                      <span className="vc-stk-method" data-method={ep.method === 'PATCH' || ep.method === 'DELETE' ? 'POST' : ep.method}>
                         {ep.method}
                       </span>
                       <span className="vc-stk-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -262,7 +261,7 @@ export function StackBackendPanel(): React.JSX.Element {
         ) : (
           <>
             <div className="vc-stk-row">
-              <span className="vc-stk-muted">Drizzle / SQL Tables</span>
+              <span className="vc-stk-muted">Worktree Schema ({tables.length} tables)</span>
               <button
                 type="button"
                 className="vc-stk-btn"
@@ -274,7 +273,7 @@ export function StackBackendPanel(): React.JSX.Element {
               </button>
             </div>
 
-            {TABLES.map((tbl) => (
+            {tables.map((tbl) => (
               <div key={tbl.name} className="vc-stk-card">
                 <div className="vc-stk-row">
                   <span className="vc-stk-mono">{tbl.name}</span>
@@ -292,17 +291,17 @@ export function StackBackendPanel(): React.JSX.Element {
 
             <span className="vc-stk-muted">.env Contract (Values Redacted)</span>
             <div className="vc-stk-card">
-              {ENV_CONTRACT.map((envItem) => (
+              {envContract.map((envItem) => (
                 <div key={envItem.key} className="vc-stk-row">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    {envItem.present ? (
+                    {envItem.documented ? (
                       <CheckCircle2 size={12} color="#22c55e" />
                     ) : (
                       <ShieldAlert size={12} color="#f59e0b" />
                     )}
                     <span className="vc-stk-mono" style={{ fontSize: 10.5 }}>{envItem.key}</span>
                   </div>
-                  <span className="vc-stk-muted">{envItem.present ? envItem.scope : 'optional · unset'}</span>
+                  <span className="vc-stk-muted">{envItem.scope}</span>
                 </div>
               ))}
             </div>

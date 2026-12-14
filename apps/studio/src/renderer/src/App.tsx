@@ -78,9 +78,14 @@ export function App({
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const [rightTab, setRightTab] = useState<RightDockTab>('design');
 
-  const selectedTag = useCanvasStore((state) => {
+  const selectedElement = useCanvasStore((state) => state.elementSelections[0]);
+  const selectedTag = selectedElement ? `<${selectedElement.evidence.tag.toLowerCase()} />` : undefined;
+  const selectedClasses = selectedElement?.evidence.classes;
+  const selectedSource = useCanvasStore((state) => {
     const first = state.elementSelections[0];
-    return first ? `<${first.evidence.tag.toLowerCase()} />` : undefined;
+    if (!first) return undefined;
+    const mapped = state.elementMappings[first.evidence.id];
+    return mapped ? `${mapped.path}:${String(mapped.line)}` : undefined;
   });
 
   const chromeHidden = useCanvasStore(isChromeHidden);
@@ -312,7 +317,11 @@ export function App({
                     ...(isExportOpen ? { visibility: 'hidden' } : {}),
                   }}
                 >
-                  <DesignInspectorSurface selectedLabel={selectedTag} />
+                  <DesignInspectorSurface
+                    selectedLabel={selectedTag}
+                    selectedSource={selectedSource}
+                    selectedClasses={selectedClasses}
+                  />
                 </div>
 
                 <div

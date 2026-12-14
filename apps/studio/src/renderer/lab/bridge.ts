@@ -62,23 +62,85 @@ function inertMethods(): Pick<StudioBridge, Inert> {
 
 const LAB_CWD = '/workspaces/skylark';
 
-const LAB_CODE_FILES: readonly string[] = [
-  'package.json',
-  'src/App.tsx',
-  'src/components/Hero.tsx',
-  'src/styles/tokens.css',
-];
+const LAB_FILE_CONTENTS = new Map<string, string>([
+  [
+    'package.json',
+    JSON.stringify(
+      {
+        name: 'vespra-storefront',
+        private: true,
+        dependencies: {
+          next: '16.2.0',
+          react: '19.2.0',
+          'drizzle-orm': '0.41.0',
+        },
+      },
+      null,
+      2,
+    ),
+  ],
+  [
+    'src/App.tsx',
+    `import { HeroSection } from './components/HeroSection';\n\nexport function App() {\n  return <HeroSection />;\n}\n`,
+  ],
+  [
+    'src/components/ui/button.tsx',
+    `export function Button({ variant = 'primary', size = 'md', children }: { variant?: 'primary' | 'secondary' | 'outline' | 'ghost'; size?: 'sm' | 'md' | 'lg'; children?: React.ReactNode }) {\n  return <button data-variant={variant} data-size={size}>{children}</button>;\n}\n`,
+  ],
+  [
+    'src/components/ui/surface-card.tsx',
+    `export function SurfaceCard({ variant = 'primary', children }: { variant?: 'primary' | 'outline'; children?: React.ReactNode }) {\n  return <section className="surface-card">{children}</section>;\n}\n`,
+  ],
+  [
+    'src/components/data/orders-table.tsx',
+    `export function OrdersTable() {\n  return <div className="orders-table" />;\n}\n`,
+  ],
+  [
+    'src/components/forms/checkout-field.tsx',
+    `export function CheckoutField() {\n  return <input className="checkout-field" />;\n}\n`,
+  ],
+  [
+    'src/components/HeroSection.tsx',
+    `export function HeroSection() {\n  return <header className="hero-stack surface-card"><h1>Vespra Storefront</h1></header>;\n}\n`,
+  ],
+  [
+    'src/styles/tokens.css',
+    `:root {\n  --bg-canvas: #0D0D0F;\n  --bg-surface: #16161A;\n  --bg-elevated: #1F1F24;\n  --border-hairline: #2A2A32;\n  --text-primary: #F4F4F6;\n  --accent-selection: #0099FF;\n}\n`,
+  ],
+  [
+    'src/app/api/v1/projects/route.ts',
+    `export async function GET() {\n  return Response.json({ items: [] });\n}\n`,
+  ],
+  [
+    'src/app/api/v1/checkout/session/route.ts',
+    `export async function POST() {\n  return Response.json({ sessionId: 'cs_live_01' }, { status: 201 });\n}\n`,
+  ],
+  [
+    'src/actions/workspace.ts',
+    `'use server';\n\nexport async function updateWorkspaceTokens() {\n  return { ok: true };\n}\n`,
+  ],
+  [
+    'packages/db/schema.ts',
+    `import { pgTable, uuid, text, timestamp, jsonb } from 'drizzle-orm/pg-core';\n\nexport const workspaces = pgTable('workspaces', {\n  id: uuid('id').primaryKey(),\n  slug: text('slug'),\n  plan: text('plan'),\n  created_at: timestamp('created_at'),\n});\n\nexport const deployments = pgTable('deployments', {\n  id: uuid('id').primaryKey(),\n  workspace_id: uuid('workspace_id'),\n  branch: text('branch'),\n  status: text('status'),\n});\n\nexport const design_tokens = pgTable('design_tokens', {\n  id: uuid('id').primaryKey(),\n  name: text('name'),\n  value: jsonb('value'),\n});\n`,
+  ],
+  [
+    '.env.example',
+    `DATABASE_URL=postgresql://localhost:5432/storefront\nSESSION_SECRET=\nNEXT_PUBLIC_API_ORIGIN=http://localhost:8787\nWEBHOOK_SIGNING_SECRET=\n`,
+  ],
+]);
 
-const LAB_CODE_TEXT = `export function Hero() {\n  return <h1 className="hero">Skylark</h1>;\n}\n`;
+const LAB_CODE_TEXT = LAB_FILE_CONTENTS.get('src/components/HeroSection.tsx')!;
 
-const LAB_CODE_SNAPSHOT: CodeSnapshot = {
-  hash: 'lab',
-  size: LAB_CODE_TEXT.length,
-  mtimeMs: 0,
-  eol: '\n',
-  mode: 0o644,
-  bom: false,
-};
+function labSnapshotFor(text: string): CodeSnapshot {
+  return {
+    hash: `lab-${String(text.length)}`,
+    size: text.length,
+    mtimeMs: 0,
+    eol: '\n',
+    mode: 0o644,
+    bom: false,
+  };
+}
 
 const LAB_DESIGNS: { name: string; homeUrl: string }[] = [
   { name: 'Home', homeUrl: 'http://localhost:4321/' },
@@ -331,15 +393,21 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   sidebarLayoutState: async () => ({}),
   sidebarLayoutSave: async () => {},
 
-  codeRead: async (req) => ({
-    ok: true as const,
-    path: req.path,
-    text: LAB_CODE_TEXT,
-    snapshot: LAB_CODE_SNAPSHOT,
-  }),
-  codeList: async () => ({ ok: true as const, files: LAB_CODE_FILES, truncated: false }),
+  codeRead: async (req) => {
+    const text = LAB_FILE_CONTENTS.get(req.path) ?? LAB_CODE_TEXT;
+    return {
+      ok: true as const,
+      path: req.path,
+      text,
+      snapshot: labSnapshotFor(text),
+    };
+  },
+  codeList: async () => ({ ok: true as const, files: [...LAB_FILE_CONTENTS.keys()], truncated: false }),
   codeSearch: async () => ({ ok: true as const, names: [], contents: [], truncated: false }),
-  codeWrite: async (req) => ({ ok: true as const, path: req.path, snapshot: req.expected }),
+  codeWrite: async (req) => {
+    LAB_FILE_CONTENTS.set(req.path, req.text);
+    return { ok: true as const, path: req.path, snapshot: labSnapshotFor(req.text) };
+  },
   codeIdentify: async () => ({
     ok: true as const,
     reading: { ok: true as const, component: 'LabComponent', frames: [], ownerFrames: [], siblings: 1, react: 'development' as const },
