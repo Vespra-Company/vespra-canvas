@@ -163,7 +163,7 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
           .then((written) => {
             if (written.ok) {
               setTokenFile({ path: tokenFile.path, snapshot: written.snapshot, text: updatedCss });
-              setSavedNotice(`Synced ${cssVar}`);
+              setSavedNotice('Synced');
               setTimeout(() => setSavedNotice(null), 1500);
             }
           })
@@ -341,27 +341,27 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             </div>
             {filteredColors.map((tok) => (
               <div key={tok.id} className="vc-ds-token-row" data-testid={`ds-token-${tok.id}`}>
-                <div className="vc-ds-swatch-wrap">
-                  <input
-                    type="color"
-                    aria-label={tok.cssVar}
-                    className="vc-ds-color-input"
-                    value={/^#[0-9A-Fa-f]{6}$/.test(tok.value) ? tok.value : '#000000'}
-                    onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
-                  />
-                  <div className="vc-ds-token-meta">
-                    <span className="vc-ds-token-name">{tok.cssVar}</span>
-                    <span className="vc-ds-token-sub">{tok.contrast}</span>
-                  </div>
+                <div className="vc-ds-token-top">
+                  <span className="vc-ds-token-name">{tok.cssVar}</span>
+                  <span className="vc-ds-token-sub">{tok.contrast}</span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-                  <input
-                    type="text"
-                    aria-label={`${tok.cssVar} hex`}
-                    className="vc-ds-token-val"
-                    value={tok.value}
-                    onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
-                  />
+                <div className="vc-ds-swatch-wrap">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="color"
+                      aria-label={tok.cssVar}
+                      className="vc-ds-color-input"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(tok.value) ? tok.value : '#000000'}
+                      onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      aria-label={`${tok.cssVar} hex`}
+                      className="vc-ds-token-val"
+                      value={tok.value}
+                      onChange={(e) => updateColor(tok.id, tok.cssVar, e.target.value)}
+                    />
+                  </div>
                   <button
                     type="button"
                     className="vc-ds-pill"
@@ -380,11 +380,11 @@ export function DesignSystemPanel({ onInsertSnippet }: DesignSystemPanelProps): 
             </div>
             {TYPE_SCALE.map((item) => (
               <div key={item.token} className="vc-ds-token-row">
-                <div className="vc-ds-token-meta">
+                <div className="vc-ds-token-top">
                   <span className="vc-ds-token-name">{item.name}</span>
-                  <span className="vc-ds-token-sub">{item.spec}</span>
+                  <span className="vc-ds-badge">{item.token}</span>
                 </div>
-                <span className="vc-ds-badge">{item.token}</span>
+                <span className="vc-ds-token-sub">{item.spec}</span>
               </div>
             ))}
 

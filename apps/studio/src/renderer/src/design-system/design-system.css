@@ -45,6 +45,8 @@
     background: #222226;
     color: var(--color-text-secondary);
     border: 0.5px solid #323238;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .vc-ds-tabs {
@@ -256,21 +258,28 @@
 
   .vc-ds-token-row {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 6px 8px;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px 8px;
     border-radius: 5px;
     background: #17171b;
     border: 0.5px solid #27272f;
   }
 
+  .vc-ds-token-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .vc-ds-swatch-wrap {
     display: flex;
     align-items: center;
-    gap: 7px;
+    justify-content: space-between;
+    gap: 6px;
     min-width: 0;
-    flex: 1 1 auto;
   }
 
   .vc-ds-color-input {

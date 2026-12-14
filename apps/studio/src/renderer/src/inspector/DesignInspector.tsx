@@ -720,7 +720,7 @@ export function DesignInspector({
               data-testid="insp-apply-source"
             >
               {appliedFile ? <Check size={10} /> : <FileCode2 size={10} />}
-              <span>{appliedFile ? `Saved ${appliedFile}` : 'Apply JSX'}</span>
+              <span>{appliedFile ? 'Saved' : 'Apply JSX'}</span>
             </button>
           </div>
         </div>
