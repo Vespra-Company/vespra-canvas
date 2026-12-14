@@ -20,6 +20,7 @@ import { App } from '@renderer/App.js';
 import { registerStudioIcons } from '@renderer/icons/registry.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
 import { useSettingsStore } from '@renderer/settings/store.js';
+import { useCanvasStore } from '@renderer/canvas/store.js';
 import { LAB_WORKSPACE } from './transcript.js';
 import { trackInputModality } from '@renderer/inputModality.js';
 import { WindowFrame } from '@renderer/topbar/WindowFrame.js';
@@ -56,9 +57,109 @@ useWorkspaceStore.getState().setWorkspace({
   sourceRepoRoot: '/lab/vespra-storefront',
   repoIdentity: 'lab',
   displayName: 'Vespra Storefront v2',
-  copiedEnvFiles: [],
+  copiedEnvFiles: ['.env.local'],
 });
 trackInputModality();
+
+if (window.innerWidth < 860) {
+  useCanvasStore.getState().setRail('left', true);
+  useCanvasStore.getState().setRail('right', true);
+}
+
+let prevHiddenRails = useCanvasStore.getState().hiddenRails;
+let seededSelection = false;
+useCanvasStore.subscribe((state) => {
+  if (!seededSelection && state.doc?.nodes['lab-frame-1'] !== undefined) {
+    seededSelection = true;
+    queueMicrotask(() => {
+      const store = useCanvasStore.getState();
+      if (store.elementSelections.length > 0) return;
+      store.addElementSelection(
+        {
+          kind: 'element',
+          id: 'el-hero-header',
+          tag: 'header',
+          domPath: 'body:nth-of-type(1)>header:nth-of-type(1)',
+          outerHtmlSnippet: '<header class="hero-stack surface-card flex flex-col gap-4 p-8 rounded-2xl"><h1>Vespra Storefront</h1></header>',
+          textContent: 'Vespra Storefront',
+          classes: ['hero-stack', 'surface-card', 'flex', 'flex-col', 'gap-4', 'p-8', 'rounded-2xl'],
+          frameUrl: 'http://localhost:4321/',
+        },
+        'lab-frame-1',
+        false,
+      );
+      store.setElementMapping('el-hero-header', {
+        path: 'src/components/HeroSection.tsx',
+        line: 2,
+        column: 10,
+        via: 'owner-stack',
+        definition: { path: 'src/components/HeroSection.tsx', line: 1, column: 1, via: 'name-search' },
+        grade: 'exact',
+        component: 'HeroSection',
+        others: [],
+        uses: 1,
+        produced: 1,
+        producedComplete: true,
+      });
+    });
+  }
+
+  if (window.innerWidth < 860 && state.hiddenRails !== prevHiddenRails) {
+    const prev = prevHiddenRails;
+    prevHiddenRails = state.hiddenRails;
+    if (prev.left && !state.hiddenRails.left && !state.hiddenRails.right) {
+      useCanvasStore.getState().setRail('right', true);
+    } else if (prev.right && !state.hiddenRails.right && !state.hiddenRails.left) {
+      useCanvasStore.getState().setRail('left', true);
+    }
+  } else {
+    prevHiddenRails = state.hiddenRails;
+  }
+});
+
+window.addEventListener('message', (event: MessageEvent<unknown>) => {
+  if (event.source === null || typeof event.data !== 'object' || event.data === null) return;
+  const payload = event.data as Record<string, unknown>;
+  if (payload['type'] !== 'vespra-lab-select') return;
+  const frameId = typeof payload['frameId'] === 'string' ? payload['frameId'] : 'lab-frame-1';
+  const id = typeof payload['id'] === 'string' ? payload['id'] : 'el-hero-header';
+  const tag = typeof payload['tag'] === 'string' ? payload['tag'] : 'div';
+  const text = typeof payload['text'] === 'string' ? payload['text'] : '';
+  const frameUrl = typeof payload['frameUrl'] === 'string' ? payload['frameUrl'] : 'http://localhost:4321/';
+  const classes = Array.isArray(payload['classes']) ? payload['classes'].filter((c): c is string => typeof c === 'string') : [];
+  const path = typeof payload['path'] === 'string' ? payload['path'] : 'src/components/HeroSection.tsx';
+  const line = typeof payload['line'] === 'number' ? payload['line'] : 2;
+  const column = typeof payload['column'] === 'number' ? payload['column'] : 10;
+
+  const store = useCanvasStore.getState();
+  store.addElementSelection(
+    {
+      kind: 'element',
+      id,
+      tag,
+      domPath: `body:nth-of-type(1)>${tag}:nth-of-type(1)`,
+      outerHtmlSnippet: `<${tag} class="${classes.join(' ')}">${text.slice(0, 80)}</${tag}>`,
+      textContent: text,
+      classes,
+      frameUrl,
+    },
+    frameId,
+    false,
+  );
+  store.setElementMapping(id, {
+    path,
+    line,
+    column,
+    via: 'owner-stack',
+    definition: { path, line: 1, column: 1, via: 'name-search' },
+    grade: 'exact',
+    component: 'HeroSection',
+    others: [],
+    uses: 1,
+    produced: 1,
+    producedComplete: true,
+  });
+});
 
 const container = document.getElementById('root');
 if (!container) throw new Error('#root missing from index.html');

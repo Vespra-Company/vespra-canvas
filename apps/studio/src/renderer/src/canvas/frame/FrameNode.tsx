@@ -510,6 +510,35 @@ export function FrameNode({
               </Text>}
             </Center>
           ) : hasGuest && attachUrl !== undefined && (
+            typeof document !== 'undefined' && document.documentElement.dataset.studioRuntime === 'web' ? (
+              <iframe
+                key={`guest-${guestInstance}`}
+                id={`frame-page-${id}`}
+                src={attachUrl}
+                title={data.name}
+                sandbox="allow-scripts allow-same-origin"
+                tabIndex={isOnScreen ? undefined : -1}
+                className="nodrag nopan nowheel"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  border: 0,
+                  backgroundColor:
+                    data.health === 'loading' ? 'transparent' : 'var(--color-background-card)',
+                }}
+                data-testid="frame-iframe"
+                onLoad={() => {
+                  useCanvasStore.getState().noteFrameLoad(id, {
+                    kind: 'did-stop-loading',
+                    crashed: false,
+                    onMountUrl: false,
+                    mainFrameLoading: false,
+                  });
+                }}
+              />
+            ) : (
             /* `src` changes only with the `key`, so a re-render never reloads the user's app; navigation goes through the element's API. */
             <webview
               key={`guest-${guestInstance}`}
@@ -531,6 +560,7 @@ export function FrameNode({
               }}
               data-testid="frame-webview"
             />
+            )
           )}
 
           {serverCover === undefined && !isDead && (

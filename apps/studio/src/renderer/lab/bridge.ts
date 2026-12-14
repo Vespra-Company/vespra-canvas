@@ -19,13 +19,16 @@ import {
   IDLE_CLAUDE_SETUP_STATE,
   IDLE_CODEX_SETUP_STATE,
   IDLE_UPDATE_STATE,
+  isBrowserNode,
   PANEL_DEFAULTS,
   type ImageBytes,
   type PenView,
+  type ServerBookState,
   type SettingsDefaults,
   type StudioBridge,
 } from '@studio/events';
 import { LAB_EVENTS, LAB_LAST_SEQ } from './transcript.js';
+import { broadcastLabHmr, buildLabFrameUrl } from './framePages.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
 
 /** `?pen=1` seeds a queued prompt behind a live turn; `?pen=hold` seeds one on its way back, with no turn live (ONL-2519). */
@@ -101,7 +104,7 @@ const LAB_FILE_CONTENTS = new Map<string, string>([
   ],
   [
     'src/components/HeroSection.tsx',
-    `export function HeroSection() {\n  return <header className="hero-stack surface-card"><h1>Vespra Storefront</h1></header>;\n}\n`,
+    `export function HeroSection() {\n  return <header className="hero-stack surface-card flex flex-col gap-4 p-8 rounded-2xl"><h1>Vespra Storefront</h1></header>;\n}\n`,
   ],
   [
     'src/styles/tokens.css',
@@ -200,6 +203,33 @@ const storedImages = new Map<string, ImageBytes>();
 const storedAttachments = new Map<string, AttachmentBytes>();
 let storedImageSeq = 0;
 
+let labServerRunning = true;
+const serverStateListeners = new Set<Parameters<StudioBridge['onServerState']>[0]>();
+
+function currentServerBook(): ServerBookState {
+  return {
+    pending: false,
+    entries: [
+      {
+        entryId: 'lab-storefront',
+        folderName: 'vespra-storefront',
+        ownership: 'studio-started',
+        status: labServerRunning ? 'running' : 'stopped',
+        port: 4321,
+        ports: [
+          {
+            port: 4321,
+            origin: 'http://localhost:4321',
+            measured: labServerRunning ? 'live' : 'dead',
+            everLive: true,
+          },
+        ],
+        everMeasuredLive: true,
+      },
+    ],
+  };
+}
+
 const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = {
   githubStars: async () => null,
   githubImport: async () => ({ enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0 }),
@@ -292,8 +322,28 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   artifactTextSave: async () => ({ outcome: 'unavailable' }),
   artifactExport: async () => ({ outcome: 'cancelled' }),
   canvasExportImage: async () => ({ outcome: 'cancelled' }),
-  canvasFrameAttach: async () => null,
-  canvasFrameReady: async () => 'pending',
+  canvasFrameAttach: async ({ nodeId }) => {
+    const node = LAB_CANVAS_DOC.nodes[nodeId];
+    if (!node || !isBrowserNode(node)) return null;
+    const url = buildLabFrameUrl(nodeId, node.content.homeUrl, LAB_FILE_CONTENTS);
+    return url === null ? null : { url };
+  },
+  canvasFrameReady: async () => 'ready',
+  onServerState: (listener) => {
+    serverStateListeners.add(listener);
+    const timer = setTimeout(() => {
+      listener(currentServerBook());
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      serverStateListeners.delete(listener);
+    };
+  },
+  serverIntent: (intent) => {
+    labServerRunning = intent.press === 'start';
+    const next = currentServerBook();
+    for (const listener of serverStateListeners) listener(next);
+  },
   artifactRead: async () => null,
   artifactDelete: async () => ({ code: 'unknown', reason: 'no artifact store in the lab harness' }),
   notifyProjectSelected: async () => {},
@@ -406,23 +456,24 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   codeSearch: async () => ({ ok: true as const, names: [], contents: [], truncated: false }),
   codeWrite: async (req) => {
     LAB_FILE_CONTENTS.set(req.path, req.text);
+    broadcastLabHmr(LAB_FILE_CONTENTS);
     return { ok: true as const, path: req.path, snapshot: labSnapshotFor(req.text) };
   },
   codeIdentify: async () => ({
     ok: true as const,
-    reading: { ok: true as const, component: 'LabComponent', frames: [], ownerFrames: [], siblings: 1, react: 'development' as const },
+    reading: { ok: true as const, component: 'HeroSection', frames: [], ownerFrames: [], siblings: 1, react: 'development' as const },
   }),
   codeComponentMap: async () => ({ ok: true as const, boundaries: [] }),
   codeMap: async () => ({
     ok: true as const,
     mapping: {
-      path: 'src/LabComponent.tsx',
-      line: 12,
-      column: 3,
+      path: 'src/components/HeroSection.tsx',
+      line: 2,
+      column: 10,
       via: 'owner-stack' as const,
-      definition: { path: 'src/LabComponent.tsx', line: 1, column: 1, via: 'name-search' as const },
+      definition: { path: 'src/components/HeroSection.tsx', line: 1, column: 1, via: 'name-search' as const },
       grade: 'exact' as const,
-      component: 'LabComponent',
+      component: 'HeroSection',
       others: [],
       uses: 2,
       produced: 1,
