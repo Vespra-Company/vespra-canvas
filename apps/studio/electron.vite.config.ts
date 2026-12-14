@@ -201,8 +201,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
     // A dependency first seen after a view loaded re-bundles them all and the view's React splits in two, so the subpath families are never discovered late (ONL-2960).
     optimizeDeps: {
       force: true,
-      exclude: ['@central-icons-react/round-outlined-radius-1-stroke-1.5'],
-      include: ['@astryxdesign/core/[A-Z]*'],
+      include: ['@astryxdesign/core/[A-Z]*', 'lucide-react'],
     },
     plugins: [studioReact(), bootScript, thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), zodProseAnnotationPlugin(), {
       name: 'replay-build-selection',

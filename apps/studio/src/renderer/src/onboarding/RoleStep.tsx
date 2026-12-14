@@ -1,10 +1,5 @@
 import { useState } from 'react';
-import { IconBrush } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBrush';
-import { IconCompassRound } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCompassRound';
-import { IconCode } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCode';
-import { IconRocket } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconRocket';
-import { IconGraduateCap } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconGraduateCap';
-import { IconDotGrid1x3Horizontal } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconDotGrid1x3Horizontal';
+import { Code2, Compass, Ellipsis, GraduationCap, Paintbrush, Rocket } from 'lucide-react';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/Layout';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -25,20 +20,18 @@ const GROUPS: readonly { label: StringKey; options: readonly RoleOption[] }[] = 
 ];
 
 const OPTIONS: Record<RoleOption, { label: StringKey; Glyph: React.ComponentType<{ size?: number }> }> = {
-  designer: { label: 'onboarding.role.designer', Glyph: IconBrush },
-  pm: { label: 'onboarding.role.pm', Glyph: IconCompassRound },
-  engineer: { label: 'onboarding.role.engineer', Glyph: IconCode },
-  founder: { label: 'onboarding.role.founder', Glyph: IconRocket },
-  student: { label: 'onboarding.role.student', Glyph: IconGraduateCap },
-  other: { label: 'onboarding.role.other', Glyph: IconDotGrid1x3Horizontal },
+  designer: { label: 'onboarding.role.designer', Glyph: Paintbrush },
+  pm: { label: 'onboarding.role.pm', Glyph: Compass },
+  engineer: { label: 'onboarding.role.engineer', Glyph: Code2 },
+  founder: { label: 'onboarding.role.founder', Glyph: Rocket },
+  student: { label: 'onboarding.role.student', Glyph: GraduationCap },
+  other: { label: 'onboarding.role.other', Glyph: Ellipsis },
 };
 
 export interface RoleStepProps {
-  /** Hands back an option key (`designer`, `other`), never display copy. */
   onContinue: (answer: SurveyAnswer) => void;
   onBack?: () => void;
   aside?: React.ReactNode;
-  /** The answer already given, so Back returns to it rather than to a blank screen. */
   initial?: SurveyAnswer;
 }
 

@@ -1,6 +1,4 @@
-import type { ComponentType } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
-import type { CentralIconBaseProps } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/CentralIconBase';
 import type { GitCardStateId, GitPillGlyphs, GitPillStateId, GitStatusStrings } from '@studio/git-ui';
 import {
   BranchIcon,
@@ -14,6 +12,7 @@ import {
   GlyphLoadingCircle,
   MergedIcon,
   OpenExternalIcon,
+  type StudioGlyphComponent,
 } from '../icons/glyphs.js';
 import { t } from '@studio/i18n';
 
@@ -90,7 +89,7 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
 };
 
 const glyph = (icon: IconType): React.ReactNode => <Icon icon={icon} size="sm" color="inherit" />;
-/** `size`, never `width`/`height` — the family ignores those and draws 24. */
+
 const spinnerAt = (size: number): React.ReactNode => (
   <span style={{ display: 'flex', animation: 'frame-reload-turn 900ms linear infinite' }}>
     <GlyphLoadingCircle size={size} />
@@ -99,10 +98,7 @@ const spinnerAt = (size: number): React.ReactNode => (
 const spinner = spinnerAt(16);
 const cardSpinner = spinnerAt(14);
 
-/** `mode="raw"` is required: the default `masked` hardcodes one maskId per module, so hiding one instance hides the rest. */
-const cardGlyph = (Base: ComponentType<CentralIconBaseProps>): React.ReactNode => (
-  <Base size={14} mode="raw" />
-);
+const cardGlyph = (Base: StudioGlyphComponent): React.ReactNode => <Base size={14} mode="raw" />;
 
 export const GIT_PILL_GLYPHS: GitPillGlyphs = {
   branch: glyph(BranchIcon),
