@@ -29,6 +29,7 @@ import {
 } from '@studio/events';
 import { LAB_EVENTS, LAB_LAST_SEQ } from './transcript.js';
 import { broadcastLabHmr, buildLabFrameUrl } from './framePages.js';
+import { useCanvasStore } from '@renderer/canvas/store.js';
 import { useWorkspaceStore } from '@renderer/workspace/store.js';
 
 /** `?pen=1` seeds a queued prompt behind a live turn; `?pen=hold` seeds one on its way back, with no turn live (ONL-2519). */
@@ -325,7 +326,8 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   canvasFrameAttach: async ({ nodeId }) => {
     const node = LAB_CANVAS_DOC.nodes[nodeId];
     if (!node || !isBrowserNode(node)) return null;
-    const url = buildLabFrameUrl(nodeId, node.content.homeUrl, LAB_FILE_CONTENTS);
+    const liveUrl = useCanvasStore.getState().overlay[nodeId]?.currentUrl ?? node.content.homeUrl;
+    const url = buildLabFrameUrl(nodeId, liveUrl, LAB_FILE_CONTENTS);
     return url === null ? null : { url };
   },
   canvasFrameReady: async () => 'ready',

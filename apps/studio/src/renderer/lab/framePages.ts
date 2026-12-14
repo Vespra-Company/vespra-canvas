@@ -183,7 +183,7 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
     border-color: var(--accent-selection, #0099FF);
   }
   [data-vc-id] { cursor: pointer; }
-  [data-vc-id]:hover { outline: 1.5px solid var(--accent-selection, #0099FF); outline-offset: 2px; }
+  [data-vc-id]:hover, [data-vc-id][data-vc-hovered="true"] { outline: 1.5px solid var(--accent-selection, #0099FF); outline-offset: 2px; }
   .hero-stack { display: flex; flex-direction: column; gap: 16px; padding: 32px; }
   h1 { font-size: clamp(28px, 3.4vw, 44px); line-height: 1.08; letter-spacing: -0.035em; font-weight: 650; max-width: 18ch; }
   h3 { font-size: 16px; font-weight: 600; margin-bottom: 8px; letter-spacing: -0.01em; }
@@ -234,6 +234,53 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
 (function() {
   var frameId = ${JSON.stringify(nodeId)};
   var frameUrl = ${JSON.stringify(homeUrl)};
+  function declForUtility(raw) {
+    var m;
+    if (raw === 'flex') return 'display:flex!important';
+    if (raw === 'inline-flex') return 'display:inline-flex!important';
+    if (raw === 'grid') return 'display:grid!important';
+    if (raw === 'block') return 'display:block!important';
+    if (raw === 'hidden') return 'display:none!important';
+    if (raw === 'flex-row') return 'flex-direction:row!important';
+    if (raw === 'flex-col') return 'flex-direction:column!important';
+    if (raw === 'items-start') return 'align-items:flex-start!important';
+    if (raw === 'items-center') return 'align-items:center!important';
+    if (raw === 'items-end') return 'align-items:flex-end!important';
+    if (raw === 'justify-start') return 'justify-content:flex-start!important';
+    if (raw === 'justify-center') return 'justify-content:center!important';
+    if (raw === 'justify-end') return 'justify-content:flex-end!important';
+    if (raw === 'justify-between') return 'justify-content:space-between!important';
+    if (raw === 'overflow-hidden') return 'overflow:hidden!important';
+    if (raw === 'w-full') return 'width:100%!important';
+    if (raw === 'w-fit') return 'width:fit-content!important';
+    if (raw === 'h-full') return 'height:100%!important';
+    if (raw === 'h-fit') return 'height:fit-content!important';
+    if ((m = /^w-\\[(\\d+)px\\]$/.exec(raw))) return 'width:' + m[1] + 'px!important';
+    if ((m = /^w-\\[(\\d+)%\\]$/.exec(raw))) return 'width:' + m[1] + '%!important';
+    if ((m = /^h-\\[(\\d+)px\\]$/.exec(raw))) return 'height:' + m[1] + 'px!important';
+    if ((m = /^h-\\[(\\d+)%\\]$/.exec(raw))) return 'height:' + m[1] + '%!important';
+    if ((m = /^grid-cols-(\\d+)$/.exec(raw))) return 'grid-template-columns:repeat(' + m[1] + ',minmax(0,1fr))!important';
+    if ((m = /^gap-\\[(-?\\d+)px\\]$/.exec(raw))) return 'gap:' + m[1] + 'px!important';
+    if ((m = /^gap-(\\d+)$/.exec(raw))) return 'gap:' + (Number(m[1]) * 4) + 'px!important';
+    if ((m = /^p-\\[(-?\\d+)px\\]$/.exec(raw))) return 'padding:' + m[1] + 'px!important';
+    if ((m = /^p-(\\d+)$/.exec(raw))) return 'padding:' + (Number(m[1]) * 4) + 'px!important';
+    if ((m = /^pt-\\[(-?\\d+)px\\]$/.exec(raw))) return 'padding-top:' + m[1] + 'px!important';
+    if ((m = /^pr-\\[(-?\\d+)px\\]$/.exec(raw))) return 'padding-right:' + m[1] + 'px!important';
+    if ((m = /^pb-\\[(-?\\d+)px\\]$/.exec(raw))) return 'padding-bottom:' + m[1] + 'px!important';
+    if ((m = /^pl-\\[(-?\\d+)px\\]$/.exec(raw))) return 'padding-left:' + m[1] + 'px!important';
+    if ((m = /^m-\\[(-?\\d+)px\\]$/.exec(raw))) return 'margin:' + m[1] + 'px!important';
+    if ((m = /^mt-\\[(-?\\d+)px\\]$/.exec(raw))) return 'margin-top:' + m[1] + 'px!important';
+    if ((m = /^mr-\\[(-?\\d+)px\\]$/.exec(raw))) return 'margin-right:' + m[1] + 'px!important';
+    if ((m = /^mb-\\[(-?\\d+)px\\]$/.exec(raw))) return 'margin-bottom:' + m[1] + 'px!important';
+    if ((m = /^ml-\\[(-?\\d+)px\\]$/.exec(raw))) return 'margin-left:' + m[1] + 'px!important';
+    if ((m = /^rounded-\\[(\\d+)px\\]$/.exec(raw))) return 'border-radius:' + m[1] + 'px!important';
+    if (raw === 'rounded-none') return 'border-radius:0px!important';
+    if (raw === 'rounded-2xl') return 'border-radius:16px!important';
+    if ((m = /^opacity-\\[([0-9.]+)\\]$/.exec(raw))) return 'opacity:' + m[1] + '!important';
+    if ((m = /^bg-\\[(#[0-9a-fA-F]{3,8})\\]$/.exec(raw))) return 'background-color:' + m[1] + '!important';
+    if ((m = /^text-\\[(#[0-9a-fA-F]{3,8})\\]$/.exec(raw))) return 'color:' + m[1] + '!important';
+    return null;
+  }
   function applyHeroClasses(cls) {
     var hero = document.getElementById('vc-hero');
     if (!hero) return;
@@ -241,45 +288,28 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
     var rules = [];
     var tokens = cls.split(/\\s+/).filter(Boolean);
     tokens.forEach(function(tok) {
-      var raw = tok.replace(/^(max-lg:|max-sm:|hover:|focus-visible:|active:)/, '');
-      var isHover = tok.indexOf('hover:') === 0;
-      var sel = isHover ? '#vc-hero:hover' : '#vc-hero';
-      var m;
-      if (raw === 'flex') rules.push(sel + '{display:flex!important}');
-      else if (raw === 'inline-flex') rules.push(sel + '{display:inline-flex!important}');
-      else if (raw === 'grid') rules.push(sel + '{display:grid!important}');
-      else if (raw === 'block') rules.push(sel + '{display:block!important}');
-      else if (raw === 'hidden') rules.push(sel + '{display:none!important}');
-      else if (raw === 'flex-row') rules.push(sel + '{flex-direction:row!important}');
-      else if (raw === 'flex-col') rules.push(sel + '{flex-direction:column!important}');
-      else if (raw === 'items-start') rules.push(sel + '{align-items:flex-start!important}');
-      else if (raw === 'items-center') rules.push(sel + '{align-items:center!important}');
-      else if (raw === 'items-end') rules.push(sel + '{align-items:flex-end!important}');
-      else if (raw === 'justify-start') rules.push(sel + '{justify-content:flex-start!important}');
-      else if (raw === 'justify-center') rules.push(sel + '{justify-content:center!important}');
-      else if (raw === 'justify-end') rules.push(sel + '{justify-content:flex-end!important}');
-      else if (raw === 'justify-between') rules.push(sel + '{justify-content:space-between!important}');
-      else if (raw === 'overflow-hidden') rules.push(sel + '{overflow:hidden!important}');
-      else if (raw === 'w-full') rules.push(sel + '{width:100%!important}');
-      else if (raw === 'w-fit') rules.push(sel + '{width:fit-content!important}');
-      else if ((m = /^grid-cols-(\\d+)$/.exec(raw))) rules.push(sel + '{grid-template-columns:repeat(' + m[1] + ',minmax(0,1fr))!important}');
-      else if ((m = /^gap-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{gap:' + m[1] + 'px!important}');
-      else if ((m = /^gap-(\\d+)$/.exec(raw))) rules.push(sel + '{gap:' + (Number(m[1]) * 4) + 'px!important}');
-      else if ((m = /^p-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{padding:' + m[1] + 'px!important}');
-      else if ((m = /^p-(\\d+)$/.exec(raw))) rules.push(sel + '{padding:' + (Number(m[1]) * 4) + 'px!important}');
-      else if ((m = /^pt-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{padding-top:' + m[1] + 'px!important}');
-      else if ((m = /^pr-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{padding-right:' + m[1] + 'px!important}');
-      else if ((m = /^pb-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{padding-bottom:' + m[1] + 'px!important}');
-      else if ((m = /^pl-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{padding-left:' + m[1] + 'px!important}');
-      else if ((m = /^m-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{margin:' + m[1] + 'px!important}');
-      else if ((m = /^mt-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{margin-top:' + m[1] + 'px!important}');
-      else if ((m = /^mr-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{margin-right:' + m[1] + 'px!important}');
-      else if ((m = /^mb-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{margin-bottom:' + m[1] + 'px!important}');
-      else if ((m = /^ml-\\[(-?\\d+)px\\]$/.exec(raw))) rules.push(sel + '{margin-left:' + m[1] + 'px!important}');
-      else if ((m = /^rounded-\\[(\\d+)px\\]$/.exec(raw))) rules.push(sel + '{border-radius:' + m[1] + 'px!important}');
-      else if (raw === 'rounded-none') rules.push(sel + '{border-radius:0px!important}');
-      else if (raw === 'rounded-2xl') rules.push(sel + '{border-radius:16px!important}');
-      else if ((m = /^opacity-\\[([0-9.]+)\\]$/.exec(raw))) rules.push(sel + '{opacity:' + m[1] + '!important}');
+      var rest = tok;
+      var media = null;
+      var pseudos = '';
+      var unsupportedVariant = false;
+      while (true) {
+        var idx = rest.indexOf(':');
+        if (idx === -1) break;
+        var variant = rest.slice(0, idx);
+        rest = rest.slice(idx + 1);
+        if (variant === 'max-sm') media = '(max-width: 639px)';
+        else if (variant === 'max-lg') media = '(max-width: 1023px)';
+        else if (variant === 'hover') pseudos += ':hover';
+        else if (variant === 'focus-visible') pseudos += ':focus-visible';
+        else if (variant === 'active') pseudos += ':active';
+        else { unsupportedVariant = true; break; }
+      }
+      if (unsupportedVariant) return;
+      var decl = declForUtility(rest);
+      if (!decl) return;
+      var rule = '#vc-hero' + pseudos + '{' + decl + '}';
+      if (media) rule = '@media ' + media + '{' + rule + '}';
+      rules.push(rule);
     });
     var dyn = document.getElementById('vc-dynamic');
     if (dyn) dyn.textContent = rules.join('\\n');
@@ -297,13 +327,17 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
       }
     };
   }
-  document.addEventListener('click', function(ev) {
-    var target = ev.target && ev.target.closest ? ev.target.closest('[data-vc-id]') : null;
+  var hoveredEl = null;
+  function clearHovered() {
+    if (hoveredEl) { hoveredEl.removeAttribute('data-vc-hovered'); hoveredEl = null; }
+  }
+  function sendSelect(target, shiftKey) {
     if (!target || !window.parent) return;
     window.parent.postMessage({
       type: 'vespra-lab-select',
       frameId: frameId,
       frameUrl: frameUrl,
+      shiftKey: Boolean(shiftKey),
       id: target.getAttribute('data-vc-id'),
       tag: target.tagName.toLowerCase(),
       classes: (target.getAttribute('class') || '').split(/\\s+/).filter(Boolean),
@@ -312,6 +346,29 @@ export function buildLabFrameUrl(nodeId: string, homeUrl: string, files: Readonl
       line: Number(target.getAttribute('data-vc-line') || '2'),
       column: Number(target.getAttribute('data-vc-col') || '10'),
     }, '*');
+  }
+  window.addEventListener('message', function(ev) {
+    var d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'vespra-lab-hover-clear') { clearHovered(); return; }
+    if (d.type === 'vespra-lab-hover-at' && typeof d.x === 'number' && typeof d.y === 'number') {
+      var hit = document.elementFromPoint(d.x, d.y);
+      var cand = hit && hit.closest ? hit.closest('[data-vc-id]') : null;
+      if (cand !== hoveredEl) {
+        clearHovered();
+        if (cand) { cand.setAttribute('data-vc-hovered', 'true'); hoveredEl = cand; }
+      }
+      return;
+    }
+    if (d.type === 'vespra-lab-pick-at' && typeof d.x === 'number' && typeof d.y === 'number') {
+      var picked = document.elementFromPoint(d.x, d.y);
+      var target = picked && picked.closest ? picked.closest('[data-vc-id]') : null;
+      if (target) sendSelect(target, d.shiftKey);
+    }
+  });
+  document.addEventListener('click', function(ev) {
+    var target = ev.target && ev.target.closest ? ev.target.closest('[data-vc-id]') : null;
+    sendSelect(target, ev.shiftKey);
   });
 })();
 </script>

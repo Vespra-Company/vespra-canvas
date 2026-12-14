@@ -104,6 +104,9 @@ export function FrameNode({
 }: NodeProps<FrameNodeType>): React.JSX.Element {
   const reportRunIntent = useContext(FrameRunIntentContext);
   const webviewRef = useRef<WebviewTag | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isWebRuntime =
+    typeof document !== 'undefined' && document.documentElement.dataset.studioRuntime === 'web';
   const isHovered = useCanvasStore((state) => state.hoveredNodeId === id);
   const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
   // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
@@ -272,6 +275,16 @@ export function FrameNode({
     [remountGuest, currentUrl],
   );
   useEffect(() => onFrameReloadRequest((ids) => { if (ids.has(id)) refreshGuest(false); }), [id, refreshGuest]);
+
+  const completedWebTarget = useRef<FrameNodeData['target']>(undefined);
+  useEffect(() => {
+    if (!isWebRuntime || !data.target || completedWebTarget.current === data.target) return;
+    completedWebTarget.current = data.target;
+    const store = useCanvasStore.getState();
+    store.patchFrame(id, { currentUrl: data.target.url });
+    store.noteTargetReached(id, data.target);
+    remountGuest(data.target.url, false);
+  }, [isWebRuntime, id, data.target, remountGuest]);
 
   const guestInstance = `${mountNonce}:${guestEpoch}:${discardEpoch}:${attachUrl ?? ''}`;
 
@@ -510,10 +523,11 @@ export function FrameNode({
               </Text>}
             </Center>
           ) : hasGuest && attachUrl !== undefined && (
-            typeof document !== 'undefined' && document.documentElement.dataset.studioRuntime === 'web' ? (
+            isWebRuntime ? (
               <iframe
                 key={`guest-${guestInstance}`}
                 id={`frame-page-${id}`}
+                ref={iframeRef}
                 src={attachUrl}
                 title={data.name}
                 sandbox="allow-scripts allow-same-origin"
@@ -594,6 +608,14 @@ export function FrameNode({
                   ? (event) => {
                       // The ⌥-drag registers at React Flow's drag start, after the press.
                       if (isGestureInFlight()) pickSuppressedRef.current = true;
+                      if (isWebRuntime && iframeRef.current?.contentWindow) {
+                        const pt = guestPoint(event);
+                        iframeRef.current.contentWindow.postMessage(
+                          { type: 'vespra-lab-hover-at', x: pt.x, y: pt.y },
+                          '*',
+                        );
+                        return;
+                      }
                       // The shield element, not the point: a raw sample costs this handler nothing (ONL-2455).
                       picker.hoverAt({
                         client: { x: event.clientX, y: event.clientY },
@@ -602,7 +624,17 @@ export function FrameNode({
                     }
                   : undefined
               }
-              onPointerLeave={pickerLive ? () => picker.hoverAt(null) : undefined}
+              onPointerLeave={
+                pickerLive
+                  ? () => {
+                      if (isWebRuntime && iframeRef.current?.contentWindow) {
+                        iframeRef.current.contentWindow.postMessage({ type: 'vespra-lab-hover-clear' }, '*');
+                        return;
+                      }
+                      picker.hoverAt(null);
+                    }
+                  : undefined
+              }
               // Also the reset: a gesture released elsewhere left no click here to clear the mark.
               onPointerDown={
                 pickerLive
@@ -622,7 +654,15 @@ export function FrameNode({
                       event.stopPropagation();
                       // The shield cancels the press, so a field elsewhere would keep focus and swallow Enter and Escape; the armed composer keeps it, since the pick lands there.
                       if (!isPicking) releaseFieldFocus();
-                      picker.pickAt(guestPoint(event), event.shiftKey);
+                      const point = guestPoint(event);
+                      if (isWebRuntime && iframeRef.current?.contentWindow) {
+                        iframeRef.current.contentWindow.postMessage(
+                          { type: 'vespra-lab-pick-at', x: point.x, y: point.y, shiftKey: event.shiftKey },
+                          '*',
+                        );
+                      } else {
+                        picker.pickAt(point, event.shiftKey);
+                      }
                       if (event.detail >= 2 && !event.shiftKey) expandInlineChat();
                     }
                   : undefined

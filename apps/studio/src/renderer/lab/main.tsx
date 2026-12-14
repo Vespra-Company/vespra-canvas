@@ -130,6 +130,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const path = typeof payload['path'] === 'string' ? payload['path'] : 'src/components/HeroSection.tsx';
   const line = typeof payload['line'] === 'number' ? payload['line'] : 2;
   const column = typeof payload['column'] === 'number' ? payload['column'] : 10;
+  const shiftKey = Boolean(payload['shiftKey']);
 
   const store = useCanvasStore.getState();
   store.addElementSelection(
@@ -144,7 +145,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       frameUrl,
     },
     frameId,
-    false,
+    shiftKey,
   );
   store.setElementMapping(id, {
     path,
