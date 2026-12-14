@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { auditWorkflow, auditWorkflowDirectory, workflowFiles } from './workflow-security';
+import {
+  auditPrivilegedDispatchWorkflow,
+  auditWorkflow,
+  auditWorkflowDirectory,
+  workflowFiles,
+} from './workflow-security';
 
 const sha = '11d5960a326750d5838078e36cf38b85af677262';
 const safe = `name: Test
@@ -22,7 +27,7 @@ jobs:
 
 test('public workflow policy covers every repository workflow', () => {
   const directory = join(import.meta.dirname, '../.github/workflows');
-  expect(workflowFiles(directory)).toEqual(['ci.yml', 'source-build.yml']);
+  expect(workflowFiles(directory)).toEqual(['ci.yml', 'codegraph-index.yml', 'openwiki-update.yml', 'source-build.yml']);
   expect(auditWorkflowDirectory(directory)).toEqual([]);
 });
 
@@ -30,6 +35,40 @@ test('workflow policy accepts credential-free fork CI', () => {
   expect(auditWorkflow(safe)).toEqual([]);
   expect(auditWorkflow(safe.replace('on: [pull_request, push, workflow_dispatch]', 'on: pull_request'))).toEqual([]);
   expect(auditWorkflow(safe.replace('on: [pull_request, push, workflow_dispatch]', 'on:\n  pull_request:'))).toEqual([]);
+});
+
+test('privileged dispatch policy allows secrets and write jobs on workflow_dispatch only', () => {
+  const privileged = `name: Ops
+on: workflow_dispatch
+permissions: {}
+jobs:
+  generate:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@${sha}
+        with:
+          persist-credentials: false
+      - run: echo "$KEY"
+        env:
+          KEY: \${{ secrets.OPENAI_API_KEY }}
+  open-pr:
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@${sha}
+        with:
+          persist-credentials: false
+`;
+  expect(auditPrivilegedDispatchWorkflow(privileged)).toEqual([]);
+  expect(
+    auditPrivilegedDispatchWorkflow(privileged.replace('on: workflow_dispatch', 'on: [pull_request, workflow_dispatch]')).some(
+      (failure) => failure.includes('workflow_dispatch'),
+    ),
+  ).toBe(true);
 });
 
 const negativeControls = [
